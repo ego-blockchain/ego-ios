@@ -26,18 +26,8 @@ Phones talk to the network through Ego Desktop computers that choose to serve th
 
 1. In Ego Desktop, open Settings and turn on **Serve phones**.
 2. Forward TCP port 47398 on the router to that computer. The settings card shows when a phone or another gateway has reached it from the internet.
-3. Redeploy the oracle with the `/gateways` routes. A brand-new phone uses this list only once, to find its first gateway.
 
 A phone on the same Wi-Fi as a serving desktop doesn't need any of this. The desktop advertises itself over Bonjour (`_ego-gateway._tcp`, with its certificate fingerprint in the TXT record), and the phone tries gateways it finds there before any on the internet. This also covers routers that won't loop their own public address back to the home network.
-
-## Why millions of phones don't overload the oracle
-
-- **The oracle is only a phone book for first contact.** It checks a signature and serves one cached list that CDNs may cache for 5 minutes. It never probes anything.
-- **Phones keep up to 200 gateways.** They learn more from the gateways themselves (`gateway.list`), so after the first contact they stop asking the oracle.
-- **Phones ask the oracle only when no saved gateway answers.** After that the gap starts at 10 minutes and doubles up to 6 hours. A phone that has never connected starts at 30 seconds and backs off to 10 minutes.
-- **A gateway that fails cools down instead of being forgotten.** The pause starts at 1 minute and doubles to 6 hours. When the phone switches networks, all pauses reset.
-- **Saved gateways are tried in waves of 3, up to 9 per attempt.** The first one to answer wins.
-- **Offline phones make no requests at all.**
 
 ## Not built yet
 
