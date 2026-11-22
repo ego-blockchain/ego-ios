@@ -28,9 +28,3 @@ Phones talk to the network through Ego Desktop computers that choose to serve th
 2. Forward TCP port 47398 on the router to that computer. The settings card shows when a phone or another gateway has reached it from the internet.
 
 A phone on the same Wi-Fi as a serving desktop doesn't need any of this. The desktop advertises itself over Bonjour (`_ego-gateway._tcp`, with its certificate fingerprint in the TXT record), and the phone tries gateways it finds there before any on the internet. This also covers routers that won't loop their own public address back to the home network.
-
-## Not built yet
-
-- **Uploading files from the phone.** The Storage tab already shows live free space and how many computers provide it.
-- **Trading from the phone.** The Market tab lists live offers with prices, limits, methods and trader records. Trades still open in Ego Desktop.
-- **Proof of what a gateway says.** A dishonest gateway can't move anyone's coins, because everything is signed on the phone. It could still show a wrong balance or hold back messages. The next step is to cross-check two gateways or verify chain proofs.
