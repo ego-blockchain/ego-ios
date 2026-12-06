@@ -53,12 +53,13 @@ struct RootView: View {
 }
 
 enum MainTab: Int, CaseIterable {
-    case wallet, storage, chat, market, settings
+    case wallet, storage, explorer, chat, market, settings
 
     var title: String {
         switch self {
         case .wallet: "Wallet"
         case .storage: "Storage"
+        case .explorer: "Explorer"
         case .chat: "Chat"
         case .market: "Market"
         case .settings: "Settings"
@@ -69,6 +70,7 @@ enum MainTab: Int, CaseIterable {
         switch self {
         case .wallet: "wallet.pass.fill"
         case .storage: "externaldrive.fill.badge.icloud"
+        case .explorer: "globe"
         case .chat: "bubble.left.and.bubble.right.fill"
         case .market: "arrow.left.arrow.right.circle.fill"
         case .settings: "gearshape.fill"
@@ -80,6 +82,7 @@ enum MainTab: Int, CaseIterable {
         switch self {
         case .wallet: Brand.lime
         case .storage: Brand.mint
+        case .explorer: Brand.coral
         case .chat: Brand.violet
         case .market: Brand.amber
         case .settings: Brand.sky
@@ -87,7 +90,7 @@ enum MainTab: Int, CaseIterable {
     }
 }
 
-/// The five sections, side by side: swipe left or right to move between them, or tap the bar.
+/// The six sections, side by side: swipe left or right to move between them, or tap the bar.
 struct MainTabs: View {
     @EnvironmentObject private var app: AppModel
     @Environment(\.scenePhase) private var scenePhase
@@ -120,6 +123,7 @@ struct MainTabs: View {
         switch section {
         case .wallet: WalletView()
         case .storage: StorageView()
+        case .explorer: ExplorerView()
         case .chat: MessengerView()
         case .market: MarketView()
         case .settings: SettingsView()
@@ -127,9 +131,9 @@ struct MainTabs: View {
     }
 
     var body: some View {
-        // The five sections side by side. Pages follow the finger and settle one at a time;
+        // The six sections side by side. Pages follow the finger and settle one at a time;
         // a sideways strip inside a page (filters, coins, emoji) scrolls first.
-        // The five sections side by side: a swipe drags both pages and settles on one, and sideways
+        // The six sections side by side: a swipe drags both pages and settles on one, and sideways
         // strips inside a page (filters, coins, emoji) scroll on their own first. The main pages draw
         // their own titles, so the pager's trouble with navigation bars doesn't arise.
         // Pages open over the whole pager, tab bar included. Navigation kept inside the pager
