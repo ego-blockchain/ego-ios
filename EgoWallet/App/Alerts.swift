@@ -70,8 +70,10 @@ extension AppModel {
               let have = try? await perform({ try await $0.credits(of: owner).credits }) else { return [] }
         let held = heldCredits(from: owner)
         let spendable = have > held ? have - held : 0
-        let short = s.renewalShortfall(credits: spendable) != nil
-        let cost = EGUSD.format(s.plan.credits(s.billing))
+        let listing = try? await perform({ try await $0.storagePlanList() })
+        let open = EgoStorage.openPlans(listing)
+        let short = s.renewalShortfall(credits: spendable, open: open) != nil
+        let cost = EGUSD.format(EgoStorage.current(s.plan, in: open).credits(s.billing))
         let date = Date(timeIntervalSince1970: TimeInterval(s.expiresAt)).formatted(date: .abbreviated, time: .omitted)
         if s.renewsSoon(now: now) {
             guard short else { return [] }

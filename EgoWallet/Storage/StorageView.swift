@@ -47,7 +47,7 @@ struct PlansPage: View {
     @State private var paidHash: String?
     @State private var converting = false
 
-    private var plan: EgoStorage.Plan { EgoStorage.plans.first { $0.id == selected } ?? EgoStorage.plans[0] }
+    private var plan: EgoStorage.Plan { store.openPlans.first { $0.id == selected } ?? EgoStorage.plans.first { $0.id == selected } ?? EgoStorage.plans[0] }
     private var cost: UInt64 { plan.credits(billing) }
     private var affordable: Bool { cost <= (app.spendableCredits ?? 0) }
     private var isCurrent: Bool { !plan.isFree && store.currentPlan.id == plan.id && store.subscription?.billing == billing }
@@ -449,7 +449,7 @@ struct LibraryView: View {
                         .font(.system(.subheadline, design: .rounded, weight: .bold))
                         .foregroundStyle(Brand.text)
                     Text(store.autoRenew
-                         ? "\(EGUSD.format(s.plan.credits(s.billing))) EGUSD after \(date), paid when you next open Ego Wallet."
+                         ? "\(EGUSD.format(EgoStorage.current(s.plan, in: store.openPlans).credits(s.billing))) EGUSD after \(date), paid when you next open Ego Wallet."
                          : "Your \(s.plan.name) plan ends \(date).")
                         .font(.caption)
                         .foregroundStyle(Brand.muted)

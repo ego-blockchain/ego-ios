@@ -278,8 +278,13 @@ enum ExplorerSecurity: Equatable {
     }
 }
 
+struct ExplorerFile: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
 @MainActor
-final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     @Published var address = ""
     @Published var shownURL: URL?
     @Published var canGoBack = false
@@ -288,15 +293,29 @@ final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKU
     @Published var loading = false
     @Published var site: EoSiteInfo?
     @Published var problem: String?
+    @Published var approval: EoApproval?
+    @Published var status: String?
+    @Published var shareFile: ExplorerFile?
+    @Published var showSecurity = false
+    @Published var notice: String?
     let webView: WKWebView
     weak var app: AppModel?
+    var visible = false
+    private(set) var page = 0
     private let handler: EoSchemeHandler
+    private let bridge: EoBridge
     private var watchers: [NSKeyValueObservation] = []
+    private var waiting: CheckedContinuation<Bool, Never>?
+    private var downloads: [ObjectIdentifier: URL] = [:]
+    private static let promptSeconds: UInt64 = 300
 
     override init() {
         let handler = EoSchemeHandler()
+        let bridge = EoBridge()
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(handler, forURLScheme: EoSites.scheme)
+        config.userContentController.addUserScript(EoBridge.script)
+        config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: EoBridge.handlerName)
         config.allowsInlineMediaPlayback = true
         let view = WKWebView(frame: .zero, configuration: config)
         view.allowsBackForwardNavigationGestures = false
@@ -305,8 +324,10 @@ final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKU
         view.scrollView.backgroundColor = UIColor(Brand.ink)
         view.scrollView.keyboardDismissMode = .interactive
         self.handler = handler
+        self.bridge = bridge
         self.webView = view
         super.init()
+        bridge.model = self
         view.navigationDelegate = self
         view.uiDelegate = self
         handler.gateways = { [weak self] in await self?.app?.gatewayCandidates() ?? [] }
@@ -326,6 +347,36 @@ final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKU
         if url.scheme == EoSites.scheme { return site.map(ExplorerSecurity.eo) ?? .checking }
         guard url.scheme == "https", let host = url.host else { return nil }
         return webView.hasOnlySecureContent ? .secure(host) : .mixed(host)
+    }
+
+    func canPrompt(_ page: Int) -> Bool {
+        visible && page == self.page && approval == nil && !showSecurity && shareFile == nil
+            && UIApplication.shared.applicationState == .active && shownURL?.scheme == EoSites.scheme
+    }
+
+    func ask(_ request: EoApproval) async -> Bool {
+        guard canPrompt(request.page), waiting == nil else { return false }
+        let id = request.id
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.promptSeconds * 1_000_000_000)
+            if self?.approval?.id == id { self?.answer(false) }
+        }
+        return await withCheckedContinuation { continuation in
+            waiting = continuation
+            approval = request
+        }
+    }
+
+    func answer(_ ok: Bool) {
+        let continuation = waiting
+        waiting = nil
+        approval = nil
+        continuation?.resume(returning: ok)
+    }
+
+    func hidden() {
+        visible = false
+        answer(false)
     }
 
     func go(_ input: String) {
@@ -382,6 +433,7 @@ final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKU
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+        if navigationAction.shouldPerformDownload { return .download }
         guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else { return .cancel }
         switch scheme {
         case EoSites.scheme, "https", "about", "blob", "data":
@@ -406,7 +458,66 @@ final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKU
         }
     }
 
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        navigationResponse.canShowMIMEType ? .allow : .download
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("eo-downloads", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            completionHandler(nil)
+            return
+        }
+        let target = folder.appendingPathComponent(Self.safeFileName(suggestedFilename))
+        downloads[ObjectIdentifier(download)] = target
+        completionHandler(target)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let url = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        if approval == nil && !showSecurity {
+            shareFile = ExplorerFile(url: url)
+        } else {
+            show("The download finished while another window was open. Download it again to save it.")
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        downloads.removeValue(forKey: ObjectIdentifier(download))
+        show("The download didn't finish: \(error.localizedDescription)")
+    }
+
+    func show(_ text: String) {
+        notice = text
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if self?.notice == text { self?.notice = nil }
+        }
+    }
+
+    static func safeFileName(_ raw: String) -> String {
+        let last = (raw as NSString).lastPathComponent
+        let cleaned = String(last.unicodeScalars.filter { !CharacterSet(charactersIn: "/\\:\0").contains($0) && !CharacterSet.controlCharacters.contains($0) })
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = cleaned.hasPrefix(".") || cleaned.isEmpty ? "download" + cleaned : cleaned
+        return String(name.suffix(120))
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        page += 1
+        answer(false)
         problem = nil
         sync()
     }
@@ -468,7 +579,6 @@ struct ExplorerView: View {
     @EnvironmentObject private var app: AppModel
     @StateObject private var model = ExplorerModel()
     @FocusState private var typing: Bool
-    @State private var showSecurity = false
 
     private let suggestions = ["egoblockchain.com", "wikipedia.org", "github.com"]
 
@@ -485,11 +595,41 @@ struct ExplorerView: View {
                         .scaleEffect(x: 1, y: 0.6, anchor: .top)
                 }
             }
+            .overlay(alignment: .bottom) { banner }
         }
         .background(Brand.ink.ignoresSafeArea())
-        .onAppear { model.app = app }
-        .sheet(isPresented: $showSecurity) {
+        .onAppear {
+            model.app = app
+            model.visible = true
+        }
+        .onDisappear { model.hidden() }
+        .sheet(isPresented: $model.showSecurity) {
             if let security = model.security { SecuritySheet(security: security).presentationDetents([.medium, .large]) }
+        }
+        .sheet(item: $model.approval, onDismiss: { model.answer(false) }) { request in
+            EoApprovalSheet(request: request) { model.answer($0) }
+                .presentationDetents([.large])
+        }
+        .sheet(item: $model.shareFile) { file in
+            ExplorerShareSheet(items: [file.url])
+        }
+    }
+
+    @ViewBuilder
+    private var banner: some View {
+        if let text = model.status ?? model.notice {
+            HStack(spacing: 10) {
+                if model.status != nil { ProgressView().tint(Brand.lime) }
+                Text(text)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Brand.text)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Brand.raised, in: Capsule())
+            .overlay(Capsule().stroke(Brand.line))
+            .padding(.bottom, 16)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 
@@ -501,7 +641,7 @@ struct ExplorerView: View {
                 .disabled(!model.canGoForward)
             HStack(spacing: 6) {
                 if let security = model.security, !typing {
-                    Button { showSecurity = true } label: {
+                    Button { model.showSecurity = true } label: {
                         Image(systemName: security.icon)
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(security.tint)
@@ -575,12 +715,22 @@ struct ExplorerView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                NoteCard(text: "Sites can't reach your wallet from here. Links to other apps open outside Ego.", icon: "lock.shield.fill", tint: Brand.muted)
+                NoteCard(text: ".eo sites can ask to use your wallet. Every transaction shows you what it does and asks for Face ID first. Links to other apps open outside Ego.", icon: "lock.shield.fill", tint: Brand.muted)
             }
             .padding(16)
         }
         .scrollDismissesKeyboard(.interactively)
     }
+}
+
+struct ExplorerShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 struct SecuritySheet: View {
