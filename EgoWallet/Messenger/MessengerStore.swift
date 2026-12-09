@@ -40,11 +40,72 @@ struct PhoneContact: Codable, Identifiable, Equatable {
     var token: String
     var addedAt: Int64
     var lastRequestAt: Int64
+    /// Their request came unsigned, from an app older than the post-quantum Messenger.
+    var unverified = false
+
+    // The post-quantum switch, run here only when the wallet has no Ego Desktop
+    // (MESSENGER_PQ.md section 3). Same fields and meaning as Ego Desktop's contact.
+    var pq = false
+    var peerMlkem = ""
+    var peerDm2 = false
+    var prevKeyHex = ""
+    var prevUntil: Int64 = 0
+    var rekeyRoot = ""
+    var rekeyMsg = ""
+    var rekeyStarted: Int64 = 0
+    var rekeySentAt: Int64 = 0
+    var pqKeySentAt: Int64 = 0
+    var pqKeyFirst: Int64 = 0
+    /// What this side last told them about v2: 0 nothing, 1 no, 2 yes.
+    var toldDm2 = 0
 
     var id: String { address }
 
     var contact: AccountRecord.Contact {
-        AccountRecord.Contact(address: address, name: name, ed25519: ed25519, sharedKeyHex: sharedKeyHex)
+        AccountRecord.Contact(address: address, name: name, ed25519: ed25519, sharedKeyHex: sharedKeyHex,
+                              prevKeyHex: prevKeyHex, prevUntil: prevUntil, pq: pq)
+    }
+
+    init(address: String, name: String, ed25519: String, sharedKeyHex: String, status: String, token: String, addedAt: Int64, lastRequestAt: Int64, unverified: Bool = false) {
+        self.address = address
+        self.name = name
+        self.ed25519 = ed25519
+        self.sharedKeyHex = sharedKeyHex
+        self.status = status
+        self.token = token
+        self.addedAt = addedAt
+        self.lastRequestAt = lastRequestAt
+        self.unverified = unverified
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case address, name, ed25519, sharedKeyHex, status, token, addedAt, lastRequestAt, unverified
+        case pq, peerMlkem, peerDm2, prevKeyHex, prevUntil, rekeyRoot, rekeyMsg, rekeyStarted, rekeySentAt, pqKeySentAt, pqKeyFirst, toldDm2
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        address = try c.decode(String.self, forKey: .address)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        ed25519 = try c.decode(String.self, forKey: .ed25519)
+        sharedKeyHex = try c.decode(String.self, forKey: .sharedKeyHex)
+        status = try c.decode(String.self, forKey: .status)
+        token = try c.decodeIfPresent(String.self, forKey: .token) ?? ""
+        addedAt = try c.decodeIfPresent(Int64.self, forKey: .addedAt) ?? 0
+        lastRequestAt = try c.decodeIfPresent(Int64.self, forKey: .lastRequestAt) ?? 0
+        unverified = try c.decodeIfPresent(Bool.self, forKey: .unverified) ?? false
+        pq = try c.decodeIfPresent(Bool.self, forKey: .pq) ?? false
+        peerMlkem = try c.decodeIfPresent(String.self, forKey: .peerMlkem) ?? ""
+        peerDm2 = try c.decodeIfPresent(Bool.self, forKey: .peerDm2) ?? false
+        prevKeyHex = try c.decodeIfPresent(String.self, forKey: .prevKeyHex) ?? ""
+        prevUntil = try c.decodeIfPresent(Int64.self, forKey: .prevUntil) ?? 0
+        rekeyRoot = try c.decodeIfPresent(String.self, forKey: .rekeyRoot) ?? ""
+        rekeyMsg = try c.decodeIfPresent(String.self, forKey: .rekeyMsg) ?? ""
+        rekeyStarted = try c.decodeIfPresent(Int64.self, forKey: .rekeyStarted) ?? 0
+        rekeySentAt = try c.decodeIfPresent(Int64.self, forKey: .rekeySentAt) ?? 0
+        pqKeySentAt = try c.decodeIfPresent(Int64.self, forKey: .pqKeySentAt) ?? 0
+        pqKeyFirst = try c.decodeIfPresent(Int64.self, forKey: .pqKeyFirst) ?? 0
+        toldDm2 = try c.decodeIfPresent(Int.self, forKey: .toldDm2) ?? 0
     }
 }
 
@@ -443,8 +504,14 @@ final class MessengerStore: ObservableObject {
     private func post(_ fields: [String: Any], to address: String, ed25519: String, app: AppModel) async throws {
         guard let key = app.key else { throw WalletError.locked }
         guard let ed = Messenger.publicKey(ed25519: ed25519) else { throw MessengerError.badKey }
-        let sealed = try Messenger.seal(try Messenger.Outgoing.data(fields), to: address, ed25519: ed, alert: Messenger.alert(for: fields, to: address))
+        let sealed = try Messenger.seal(try Messenger.Outgoing.data(fields), to: address, ed25519: ed, mlkem: envelopeKey(for: address),
+                                        alert: Messenger.alert(for: fields, to: address))
         try await app.perform { try await $0.sendMail(sealed, with: key) }
+    }
+
+    /// Their ML-KEM key, when they said they open v2 envelopes; nil means v1.
+    private func envelopeKey(for address: String) -> String? {
+        phoneContacts.first { $0.address == address && $0.status == "approved" && $0.peerDm2 && MessengerPQ.isKemPublic($0.peerMlkem) }?.peerMlkem
     }
 
     private func ensureToken(_ app: AppModel) async {
@@ -476,10 +543,17 @@ final class MessengerStore: ObservableObject {
         await account.refresh(app)
         await account.announcePhone(app)
         await ensureToken(app)
+        await announceDm2(app, seed: key.seed)
         let me = key.address
         let savedContacts = account.phoneContent.contacts
         if phoneContacts.isEmpty && !savedContacts.isEmpty {
-            phoneContacts = savedContacts.map { PhoneContact(address: $0.address, name: $0.name, ed25519: $0.ed25519, sharedKeyHex: $0.sharedKeyHex, status: "approved", token: "", addedAt: 0, lastRequestAt: 0) }
+            phoneContacts = savedContacts.map {
+                var c = PhoneContact(address: $0.address, name: $0.name, ed25519: $0.ed25519, sharedKeyHex: $0.sharedKeyHex, status: "approved", token: "", addedAt: 0, lastRequestAt: 0)
+                c.pq = $0.pq
+                c.prevKeyHex = $0.prevKeyHex
+                c.prevUntil = $0.prevUntil
+                return c
+            }
         }
         if myAvatar.isEmpty, !account.phoneContent.avatar.isEmpty { myAvatar = account.phoneContent.avatar }
         if let desk = account.desktop?.blocks, AccountRecord.merge(blocks: desk, into: &blocks, now: Int64(Date().timeIntervalSince1970)) {
@@ -536,7 +610,10 @@ final class MessengerStore: ObservableObject {
                                   body: "\(inner.fromName.flatMap { $0.isEmpty ? nil : $0 } ?? shortAddress(from)) wants to connect with you.", target: .chats)
                 }
             case "contact_response":
-                contactsChanged = handleResponse(inner) || contactsChanged
+                contactsChanged = handleResponse(inner, me: me) || contactsChanged
+            case "pq_key", "pq_rekey", "pq_rekey_ack":
+                guard runsSwitch, let from = inner.from, !isBlocked(from) else { break }
+                contactsChanged = await handleSwitch(inner, me: me, app: app) || contactsChanged
             case "profile_update":
                 guard let from = inner.fromAddr, !isBlocked(from) else { break }
                 let at = Int64(Date().timeIntervalSince1970)
@@ -557,14 +634,20 @@ final class MessengerStore: ObservableObject {
             }
         }
 
-        let book = Dictionary(contacts.map { ($0.address, $0) }, uniquingKeysWith: { a, _ in a })
+        var book = Dictionary(contacts.map { ($0.address, $0) }, uniquingKeysWith: { a, _ in a })
         var arrived: [String: [String]] = [:]
         var alerting: [String: [ThreadMessage]] = [:]
         let now = Int64(Date().timeIntervalSince1970)
         for (bundle, seq, sealedID) in chats.sorted(by: { $0.0.ts < $1.0.ts }) {
             let peer = bundle.from == me ? bundle.to : bundle.from
-            guard let contact = book[peer],
-                  let plain = Messenger.decrypt(bundle, seq: seq, me: me, sharedKeyHex: contact.sharedKeyHex, ratchet: ratchet) else { continue }
+            guard let contact = book[peer] else { continue }
+            var plain = Messenger.decrypt(bundle, seq: seq, me: me, keys: contact.keys(now: now), ratchet: ratchet)?.text
+            if plain == nil, bundle.from == peer, let text = openWithPendingRoot(bundle, seq: seq, me: me, now: now) {
+                plain = text
+                contactsChanged = true
+                book[peer] = self.contact(peer)
+            }
+            guard let plain else { continue }
             if apply(bundle, content: plain, me: me), bundle.from != me {
                 if now - bundle.ts < Self.receiptWindow { arrived[peer, default: []].append(bundle.id) }
                 if now - bundle.ts < Self.alertWindow, !app.mailAlerted(sealedID), await !Self.alertedByPush(bundle.id),
@@ -579,6 +662,7 @@ final class MessengerStore: ObservableObject {
             AppModel.post(id: "chat/\(peer)", title: name(for: peer), body: body, target: .chat(peer))
         }
         save()
+        if await runSwitch(app, me: me, seed: seed) { contactsChanged = true }
         if contactsChanged { await publishContacts(app) }
         for (peer, ids) in arrived {
             guard let contact = book[peer] else { continue }
@@ -629,23 +713,35 @@ final class MessengerStore: ObservableObject {
               let ed = inner.fromEd25519, Messenger.publicKey(ed25519: ed) != nil,
               let shared = inner.fromSharedKey, Hex.decode(shared)?.count == 32,
               tokens.contains(inner.bundleToken ?? "") else { return false }
+        let unverified: Bool
+        switch MessengerPQ.check(inner, me: me) {
+        case .signed: unverified = false
+        case .unsigned: unverified = true
+        case .bad: return false
+        }
         if AccountStore.shared.contacts.contains(where: { $0.address == from }) { return false }
         if let existing = phoneContacts.first(where: { $0.address == from }) {
-            if existing.status == "approved", let key = app.key {
-                try? await post(Messenger.Outgoing.contactResponse(from: key.address, name: displayedName, ed25519Hex: Hex.encode(key.publicKey), approved: true, sharedKeyHex: existing.sharedKeyHex),
+            // Asking again means their side lost us. Answer, unless the pair already moved to a
+            // post-quantum key: that key must not go out again in a classical envelope.
+            if existing.status == "approved", !existing.pq, let key = app.key {
+                try? await post(Messenger.Outgoing.contactResponse(from: key.address, to: from, name: displayedName, ed25519Hex: Hex.encode(key.publicKey),
+                                                                   approved: true, sharedKeyHex: existing.sharedKeyHex, seed: key.seed),
                                 to: from, ed25519: existing.ed25519, app: app)
             }
             return false
         }
         let now = Int64(Date().timeIntervalSince1970)
-        phoneContacts.append(PhoneContact(address: from, name: inner.fromName ?? "", ed25519: ed, sharedKeyHex: shared, status: "pending_in", token: "", addedAt: now, lastRequestAt: 0))
+        phoneContacts.append(PhoneContact(address: from, name: inner.fromName ?? "", ed25519: ed, sharedKeyHex: shared, status: "pending_in",
+                                          token: "", addedAt: now, lastRequestAt: 0, unverified: unverified))
         notice = "\(inner.fromName.flatMap { $0.isEmpty ? nil : $0 } ?? shortAddress(from)) wants to connect with you"
         return false
     }
 
-    private func handleResponse(_ inner: Messenger.Inner) -> Bool {
+    private func handleResponse(_ inner: Messenger.Inner, me: String) -> Bool {
+        if case .bad = MessengerPQ.check(inner, me: me) { return false }
         guard let shared = inner.sharedKey, let from = inner.fromAddr,
-              let i = phoneContacts.firstIndex(where: { $0.sharedKeyHex == shared && ($0.status == "pending_out" || $0.status == "approved") }) else { return false }
+              let i = phoneContacts.firstIndex(where: { $0.sharedKeyHex == shared && $0.address == from && !$0.pq
+                                                        && ($0.status == "pending_out" || $0.status == "approved") }) else { return false }
         if inner.approved == true {
             let first = phoneContacts[i].status != "approved"
             phoneContacts[i].address = from
@@ -660,6 +756,154 @@ final class MessengerStore: ObservableObject {
             notice = "Your contact request was declined."
         }
         return false
+    }
+
+    // MARK: - Post-quantum switch (MESSENGER_PQ.md sections 3 and 4)
+
+    /// With an Ego Desktop on the wallet, the desktop runs the switch and the new key
+    /// reaches this phone through the account record. Without one, this phone runs it.
+    private var runsSwitch: Bool { AccountStore.shared.desktop == nil }
+
+    /// Tells Ego Desktop, through the phone's account record, that this phone opens v2
+    /// envelopes, so contacts may seal to the wallet with ML-KEM.
+    private func announceDm2(_ app: AppModel, seed: [UInt8]) async {
+        guard !AccountStore.shared.phoneContent.dm2, (try? MessengerPQ.kemPublic(seed: seed)) != nil else { return }
+        await AccountStore.shared.updatePhone(app) { $0.dm2 = true }
+    }
+
+    private func switchRoot(_ i: Int, root: String, keepCurrent: Bool, now: Int64) {
+        if keepCurrent { phoneContacts[i].prevKeyHex = phoneContacts[i].sharedKeyHex }
+        phoneContacts[i].sharedKeyHex = root
+        phoneContacts[i].prevUntil = now + MessengerPQ.graceSeconds
+        phoneContacts[i].pq = true
+        phoneContacts[i].rekeyRoot = ""
+        phoneContacts[i].rekeyMsg = ""
+        phoneContacts[i].rekeySentAt = 0
+        phoneContacts[i].rekeyStarted = 0
+    }
+
+    /// The lower side also switches when the contact's first message opens with the pending root.
+    private func openWithPendingRoot(_ bundle: Messenger.Bundle, seq: UInt64, me: String, now: Int64) -> String? {
+        guard runsSwitch,
+              let i = phoneContacts.firstIndex(where: { $0.address == bundle.from && $0.status == "approved" && !$0.pq && !$0.rekeyRoot.isEmpty }),
+              let text = Messenger.decrypt(bundle, seq: seq, me: me, sharedKeyHex: phoneContacts[i].rekeyRoot, ratchet: ratchet) else { return nil }
+        switchRoot(i, root: phoneContacts[i].rekeyRoot, keepCurrent: true, now: now)
+        return text
+    }
+
+    /// One received `pq_key`, `pq_rekey` or `pq_rekey_ack`. True when the conversation key changed.
+    private func handleSwitch(_ inner: Messenger.Inner, me: String, app: AppModel) async -> Bool {
+        guard let seed = app.key?.seed, inner.to == me, let from = inner.from, from != me,
+              let i = phoneContacts.firstIndex(where: { $0.address == from && $0.status == "approved" }) else { return false }
+        let now = Int64(Date().timeIntervalSince1970)
+        let lower = !MessengerPQ.isUpper(me: me, peer: from)
+        let c = phoneContacts[i]
+        switch inner.type {
+        case "pq_key":
+            guard let mlkem = inner.mlkem, MessengerPQ.isKemPublic(mlkem), MessengerPQ.verifyKey(inner, ed25519: c.ed25519) else { return false }
+            phoneContacts[i].peerDm2 = inner.dm2 ?? false
+            if c.peerMlkem != mlkem {
+                phoneContacts[i].peerMlkem = mlkem
+                if !c.pq {
+                    phoneContacts[i].rekeyMsg = ""
+                    phoneContacts[i].rekeyRoot = ""
+                    phoneContacts[i].rekeyStarted = 0
+                }
+            } else if lower && !c.pq {
+                // Asked again: send the switch now, and for another 7 days if it had given up.
+                phoneContacts[i].rekeySentAt = 0
+                if now - c.rekeyStarted > MessengerPQ.rekeyGiveUp { phoneContacts[i].rekeyStarted = now }
+            }
+            save()
+            return false
+        case "pq_rekey":
+            guard !lower, let base = inner.base, let kemCt = inner.kemCt, let eph = inner.eph, let confirm = inner.confirm,
+                  MessengerPQ.verifyRekey(inner, ed25519: c.ed25519) else { return false }
+            if let mlkem = inner.mlkem, MessengerPQ.isKemPublic(mlkem) {
+                phoneContacts[i].peerMlkem = mlkem
+                phoneContacts[i].peerDm2 = inner.dm2 ?? false
+            }
+            defer { save() }
+            let old: String, keepCurrent: Bool
+            if (try? MessengerPQ.base(c.sharedKeyHex)) == base {
+                (old, keepCurrent) = (c.sharedKeyHex, true)
+            } else if !c.prevKeyHex.isEmpty, now <= c.prevUntil, (try? MessengerPQ.base(c.prevKeyHex)) == base {
+                (old, keepCurrent) = (c.prevKeyHex, false)
+            } else {
+                return false
+            }
+            guard let accepted = try? MessengerPQ.acceptRekey(seed: seed, me: me, from: from, oldKey: old, kemCt: kemCt, eph: eph, confirm: confirm) else { return false }
+            let changed = c.sharedKeyHex != accepted.root
+            if changed { switchRoot(i, root: accepted.root, keepCurrent: keepCurrent, now: now) }
+            try? await post(MessengerPQ.ackMessage(me: me, to: from, confirm: accepted.ack), to: from, ed25519: c.ed25519, app: app)
+            return changed
+        case "pq_rekey_ack":
+            guard lower, !c.rekeyRoot.isEmpty, let confirm = inner.confirm,
+                  (try? MessengerPQ.tag(root: c.rekeyRoot, label: "ack")) == confirm else { return false }
+            switchRoot(i, root: c.rekeyRoot, keepCurrent: true, now: now)
+            save()
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Ego Desktop's `pq_msg::tick` for the phone's own contacts: the upper side sends its
+    /// key once a day for 30 days, the lower side its switch every 10 minutes for 7 days.
+    /// True when a contact's keys changed and the account record needs publishing.
+    private func runSwitch(_ app: AppModel, me: String, seed: [UInt8]) async -> Bool {
+        guard runsSwitch, let myKem = try? MessengerPQ.kemPublic(seed: seed) else { return false }
+        let dm2 = AccountStore.shared.phoneContent.dm2
+        let told = dm2 ? 2 : 1
+        let now = Int64(Date().timeIntervalSince1970)
+        var outgoing: [(address: String, ed25519: String, fields: [String: Any])] = []
+        var changed = false
+        for i in phoneContacts.indices {
+            var c = phoneContacts[i]
+            guard c.status == "approved", c.sharedKeyHex.count == 64, c.address != me, !isBlocked(c.address) else { continue }
+            if !c.prevKeyHex.isEmpty, now > c.prevUntil {
+                c.prevKeyHex = ""
+                changed = true
+            }
+            let upper = MessengerPQ.isUpper(me: me, peer: c.address)
+            let tell: Bool
+            if c.pq {
+                tell = c.toldDm2 != told && now - c.pqKeySentAt >= MessengerPQ.tellResend
+            } else if upper {
+                if c.pqKeyFirst == 0 { c.pqKeyFirst = now }
+                tell = now - c.pqKeyFirst <= MessengerPQ.keyGiveUp && now - c.pqKeySentAt >= MessengerPQ.keyResend
+            } else {
+                tell = false
+            }
+            if tell, let m = try? MessengerPQ.keyMessage(seed: seed, me: me, to: c.address, mlkem: myKem, dm2: dm2) {
+                c.pqKeySentAt = now
+                c.toldDm2 = told
+                outgoing.append((c.address, c.ed25519, m))
+            }
+            if !(c.pq || upper || c.peerMlkem.isEmpty) {
+                if c.rekeyMsg.isEmpty || c.toldDm2 != told,
+                   let (m, r) = try? MessengerPQ.rekeyMessage(seed: seed, me: me, peer: c.address, sharedKey: c.sharedKeyHex, peerEd25519: c.ed25519,
+                                                              peerMlkem: c.peerMlkem, mlkem: myKem, dm2: dm2),
+                   let data = try? Messenger.Outgoing.data(m) {
+                    c.rekeyMsg = String(decoding: data, as: UTF8.self)
+                    c.rekeyRoot = r.root
+                    if c.rekeyStarted == 0 { c.rekeyStarted = now }
+                    c.rekeySentAt = 0
+                    c.toldDm2 = told
+                }
+                if !c.rekeyMsg.isEmpty, now - c.rekeyStarted <= MessengerPQ.rekeyGiveUp, now - c.rekeySentAt >= MessengerPQ.rekeyResend,
+                   let m = (try? JSONSerialization.jsonObject(with: Data(c.rekeyMsg.utf8))) as? [String: Any] {
+                    c.rekeySentAt = now
+                    outgoing.append((c.address, c.ed25519, m))
+                }
+            }
+            phoneContacts[i] = c
+        }
+        save()
+        for o in outgoing {
+            try? await post(o.fields, to: o.address, ed25519: o.ed25519, app: app)
+        }
+        return changed
     }
 
     private func mark(_ ids: [String], in peer: String, read: Bool) {
@@ -845,8 +1089,8 @@ final class MessengerStore: ObservableObject {
 
     private func sendRequest(_ entry: PhoneContact, app: AppModel) async throws {
         guard let key = app.key else { throw WalletError.locked }
-        try await post(Messenger.Outgoing.contactRequest(from: key.address, name: displayedName, ed25519Hex: Hex.encode(key.publicKey),
-                                                          sharedKeyHex: entry.sharedKeyHex, token: entry.token),
+        try await post(Messenger.Outgoing.contactRequest(from: key.address, to: entry.address, name: displayedName, ed25519Hex: Hex.encode(key.publicKey),
+                                                          sharedKeyHex: entry.sharedKeyHex, token: entry.token, seed: key.seed),
                        to: entry.address, ed25519: entry.ed25519, app: app)
     }
 
@@ -871,8 +1115,8 @@ final class MessengerStore: ObservableObject {
         phoneContacts[i].status = "approved"
         save()
         do {
-            try await post(Messenger.Outgoing.contactResponse(from: key.address, name: displayedName, ed25519Hex: Hex.encode(key.publicKey),
-                                                              approved: true, sharedKeyHex: request.sharedKeyHex),
+            try await post(Messenger.Outgoing.contactResponse(from: key.address, to: request.address, name: displayedName, ed25519Hex: Hex.encode(key.publicKey),
+                                                              approved: true, sharedKeyHex: request.sharedKeyHex, seed: key.seed),
                            to: request.address, ed25519: request.ed25519, app: app)
             if !myAvatar.isEmpty {
                 try? await post(Messenger.Outgoing.profile(from: key.address, avatar: myAvatar), to: request.address, ed25519: request.ed25519, app: app)
@@ -888,8 +1132,8 @@ final class MessengerStore: ObservableObject {
         guard let key = app.key else { return }
         phoneContacts.removeAll { $0.address == request.address && $0.status == "pending_in" }
         save()
-        try? await post(Messenger.Outgoing.contactResponse(from: key.address, name: displayedName, ed25519Hex: Hex.encode(key.publicKey),
-                                                           approved: false, sharedKeyHex: request.sharedKeyHex),
+        try? await post(Messenger.Outgoing.contactResponse(from: key.address, to: request.address, name: displayedName, ed25519Hex: Hex.encode(key.publicKey),
+                                                           approved: false, sharedKeyHex: request.sharedKeyHex, seed: key.seed),
                         to: request.address, ed25519: request.ed25519, app: app)
     }
 

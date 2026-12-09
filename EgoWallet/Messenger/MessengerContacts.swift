@@ -30,6 +30,7 @@ struct RequestRow: View {
     @EnvironmentObject private var app: AppModel
     @ObservedObject private var store = MessengerStore.shared
     @State private var busy = false
+    @State private var confirmUnverified = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -40,6 +41,11 @@ struct RequestRow: View {
                     .foregroundStyle(Brand.text)
                     .lineLimit(1)
                 Text("Wants to connect with you").font(.caption).foregroundStyle(Brand.muted)
+                if request.unverified {
+                    Label("Not verified", systemImage: "exclamationmark.shield")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                }
             }
             Spacer(minLength: 4)
             if busy {
@@ -54,8 +60,12 @@ struct RequestRow: View {
                 }
                 .accessibilityLabel("Decline")
                 Button {
-                    busy = true
-                    Task { await store.approve(request, app: app); busy = false }
+                    if request.unverified {
+                        confirmUnverified = true
+                    } else {
+                        busy = true
+                        Task { await store.approve(request, app: app); busy = false }
+                    }
                 } label: {
                     Image(systemName: "checkmark").font(.system(size: 14, weight: .heavy)).foregroundStyle(Brand.ink)
                         .frame(width: 34, height: 34).background(Brand.lime, in: Circle())
@@ -67,6 +77,15 @@ struct RequestRow: View {
         .padding(12)
         .background(.ultraThinMaterial.opacity(0.45), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Brand.lime.opacity(0.35)))
+        .confirmationDialog("Approve an unverified request?", isPresented: $confirmUnverified, titleVisibility: .visible) {
+            Button("Approve anyway") {
+                busy = true
+                Task { await store.approve(request, app: app); busy = false }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This request isn't signed, so Ego can't confirm it really comes from \(shortAddress(request.address)). It may come from an older app. Approve only if you were expecting it.")
+        }
     }
 }
 

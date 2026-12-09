@@ -279,8 +279,11 @@ enum ExplorerSecurity: Equatable {
 }
 
 @MainActor
-final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+final class ExplorerModel: NSObject, ObservableObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
+    let id = UUID()
     @Published var address = ""
+    @Published var title = ""
+    @Published var thumb: UIImage?
     @Published var shownURL: URL?
     @Published var canGoBack = false
     @Published var canGoForward = false
@@ -290,6 +293,8 @@ final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKU
     @Published var problem: String?
     let webView: WKWebView
     weak var app: AppModel?
+    var openNew: ((URLRequest) -> Void)?
+    var focusOnShow = false
     private let handler: EoSchemeHandler
     private var watchers: [NSKeyValueObservation] = []
 
@@ -313,6 +318,7 @@ final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKU
         handler.onSite = { [weak self] info in self?.site = info }
         handler.onProblem = { [weak self] in self?.site = nil }
         watchers = [
+            view.observe(\.title) { [weak self] _, _ in Task { @MainActor in self?.sync() } },
             view.observe(\.url) { [weak self] _, _ in Task { @MainActor in self?.sync() } },
             view.observe(\.canGoBack) { [weak self] _, _ in Task { @MainActor in self?.sync() } },
             view.observe(\.canGoForward) { [weak self] _, _ in Task { @MainActor in self?.sync() } },
@@ -361,6 +367,35 @@ final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKU
         webView.stopLoading()
     }
 
+    var name: String {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if shownURL != nil, !t.isEmpty { return t }
+        return shownURL == nil ? "New tab" : EoSites.display(shownURL)
+    }
+
+    func snapshot() async {
+        guard shownURL != nil, webView.window != nil else {
+            if shownURL == nil { thumb = nil }
+            return
+        }
+        let config = WKSnapshotConfiguration()
+        config.snapshotWidth = 360
+        thumb = try? await webView.takeSnapshot(configuration: config)
+    }
+
+    func close() {
+        watchers.forEach { $0.invalidate() }
+        watchers = []
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        if let blank = URL(string: "about:blank") { webView.load(URLRequest(url: blank)) }
+    }
+
+    private func open(_ request: URLRequest) {
+        if let openNew { openNew(request) } else { webView.load(request) }
+    }
+
     func home() {
         webView.stopLoading()
         if let blank = URL(string: "about:blank") { webView.load(URLRequest(url: blank)) }
@@ -378,6 +413,7 @@ final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKU
         canGoForward = webView.canGoForward
         loading = webView.isLoading
         progress = webView.estimatedProgress
+        title = shownURL == nil ? "" : webView.title ?? ""
         if shownURL?.scheme != EoSites.scheme { site = nil }
     }
 
@@ -386,7 +422,7 @@ final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKU
         switch scheme {
         case EoSites.scheme, "https", "about", "blob", "data":
             if navigationAction.targetFrame == nil {
-                webView.load(navigationAction.request)
+                open(navigationAction.request)
                 return .cancel
             }
             return .allow
@@ -423,7 +459,7 @@ final class ExplorerModel: NSObject, ObservableObject, WKNavigationDelegate, WKU
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
+        if navigationAction.targetFrame == nil { open(navigationAction.request) }
         return nil
     }
 
@@ -464,9 +500,114 @@ struct ExplorerWebView: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
+@MainActor
+final class ExplorerTabs: ObservableObject {
+    @Published private(set) var all: [ExplorerModel] = []
+    @Published private(set) var currentID: UUID
+    weak var app: AppModel? {
+        didSet { all.forEach { $0.app = app } }
+    }
+
+    init() {
+        let first = ExplorerModel()
+        currentID = first.id
+        all = [first]
+        wire(first)
+    }
+
+    var current: ExplorerModel {
+        all.first { $0.id == currentID } ?? all[0]
+    }
+
+    private func wire(_ tab: ExplorerModel) {
+        tab.app = app
+        tab.openNew = { [weak self] request in self?.add(loading: request) }
+    }
+
+    @discardableResult
+    func add(loading request: URLRequest? = nil) -> ExplorerModel {
+        let tab = ExplorerModel()
+        wire(tab)
+        if let request {
+            tab.webView.load(request)
+        } else {
+            tab.focusOnShow = true
+        }
+        let previous = current
+        if let i = all.firstIndex(where: { $0.id == previous.id }) {
+            all.insert(tab, at: i + 1)
+        } else {
+            all.append(tab)
+        }
+        Task {
+            await previous.snapshot()
+            currentID = tab.id
+        }
+        return tab
+    }
+
+    func select(_ tab: ExplorerModel) {
+        guard all.contains(where: { $0.id == tab.id }) else { return }
+        currentID = tab.id
+    }
+
+    func close(_ tab: ExplorerModel) {
+        guard let i = all.firstIndex(where: { $0.id == tab.id }) else { return }
+        tab.close()
+        all.remove(at: i)
+        if all.isEmpty {
+            let fresh = ExplorerModel()
+            wire(fresh)
+            all = [fresh]
+            currentID = fresh.id
+        } else if tab.id == currentID {
+            currentID = all[min(i, all.count - 1)].id
+        }
+    }
+
+    func closeAll() {
+        all.forEach { $0.close() }
+        let fresh = ExplorerModel()
+        wire(fresh)
+        all = [fresh]
+        currentID = fresh.id
+    }
+}
+
 struct ExplorerView: View {
     @EnvironmentObject private var app: AppModel
-    @StateObject private var model = ExplorerModel()
+    @StateObject private var tabs = ExplorerTabs()
+    @State private var showTabs = false
+
+    var body: some View {
+        ExplorerPage(
+            model: tabs.current,
+            tabCount: tabs.all.count,
+            onTabs: openTabs,
+            onNewTab: { tabs.add() },
+            onCloseTab: { tabs.close(tabs.current) }
+        )
+        .id(tabs.currentID)
+        .onAppear { tabs.app = app }
+        .fullScreenCover(isPresented: $showTabs) {
+            ExplorerTabsView(tabs: tabs)
+        }
+    }
+
+    private func openTabs() {
+        Task {
+            await tabs.current.snapshot()
+            showTabs = true
+        }
+    }
+}
+
+struct ExplorerPage: View {
+    @ObservedObject var model: ExplorerModel
+    let tabCount: Int
+    let onTabs: () -> Void
+    let onNewTab: () -> Void
+    let onCloseTab: () -> Void
     @FocusState private var typing: Bool
     @State private var showSecurity = false
 
@@ -487,7 +628,11 @@ struct ExplorerView: View {
             }
         }
         .background(Brand.ink.ignoresSafeArea())
-        .onAppear { model.app = app }
+        .onAppear {
+            guard model.focusOnShow else { return }
+            model.focusOnShow = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { typing = true }
+        }
         .sheet(isPresented: $showSecurity) {
             if let security = model.security { SecuritySheet(security: security).presentationDetents([.medium, .large]) }
         }
@@ -528,7 +673,13 @@ struct ExplorerView: View {
                 Image(systemName: model.loading ? "xmark" : "arrow.clockwise")
             }
             .disabled(model.shownURL == nil && model.address.isEmpty)
-            Button { model.home() } label: { Image(systemName: "house") }
+            Button(action: onTabs) { TabCountIcon(count: tabCount) }
+                .accessibilityLabel("Tabs, \(tabCount) open")
+                .contextMenu {
+                    Button { onNewTab() } label: { Label("New tab", systemImage: "plus.square.on.square") }
+                    Button { model.home() } label: { Label("Start page", systemImage: "house") }
+                    Button(role: .destructive) { onCloseTab() } label: { Label("Close this tab", systemImage: "xmark") }
+                }
         }
         .font(.system(size: 16, weight: .semibold))
         .foregroundStyle(Brand.text)
@@ -580,6 +731,143 @@ struct ExplorerView: View {
             .padding(16)
         }
         .scrollDismissesKeyboard(.interactively)
+    }
+}
+
+struct TabCountIcon: View {
+    let count: Int
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .stroke(lineWidth: 1.8)
+            .frame(width: 21, height: 21)
+            .overlay(
+                Text(count > 99 ? "∞" : "\(count)")
+                    .font(.system(size: count > 9 ? 10 : 12, weight: .bold, design: .rounded))
+            )
+            .frame(width: 30, height: 30)
+            .contentShape(Rectangle())
+    }
+}
+
+struct ExplorerTabsView: View {
+    @ObservedObject var tabs: ExplorerTabs
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmCloseAll = false
+
+    private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 14) {
+                        ForEach(tabs.all) { tab in
+                            ExplorerTabCard(tab: tab, selected: tab.id == tabs.currentID) {
+                                tabs.select(tab)
+                                dismiss()
+                            } onClose: {
+                                withAnimation(.easeOut(duration: 0.2)) { tabs.close(tab) }
+                            }
+                            .id(tab.id)
+                        }
+                    }
+                    .padding(16)
+                }
+                .onAppear { reader.scrollTo(tabs.currentID, anchor: .center) }
+            }
+            HStack {
+                Button {
+                    tabs.add()
+                    dismiss()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 20, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("New tab")
+                Spacer()
+                Text(tabs.all.count == 1 ? "1 tab" : "\(tabs.all.count) tabs")
+                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                    .foregroundStyle(Brand.muted)
+                    .contextMenu {
+                        Button(role: .destructive) { confirmCloseAll = true } label: { Label("Close all tabs", systemImage: "xmark") }
+                    }
+                Spacer()
+                Button("Done") { dismiss() }
+                    .font(.system(.body, design: .rounded, weight: .semibold))
+                    .frame(height: 44)
+            }
+            .foregroundStyle(Brand.text)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .background(Brand.card.ignoresSafeArea(edges: .bottom))
+        }
+        .background(Brand.ink.ignoresSafeArea())
+        .confirmationDialog("Close all \(tabs.all.count) tabs?", isPresented: $confirmCloseAll, titleVisibility: .visible) {
+            Button("Close all tabs", role: .destructive) {
+                tabs.closeAll()
+                dismiss()
+            }
+        }
+    }
+}
+
+struct ExplorerTabCard: View {
+    @ObservedObject var tab: ExplorerModel
+    let selected: Bool
+    let onOpen: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Brand.raised
+                if let thumb = tab.thumb, tab.shownURL != nil {
+                    Image(uiImage: thumb)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                } else {
+                    Image(systemName: tab.shownURL == nil ? "plus.magnifyingglass" : "globe")
+                        .font(.system(size: 28, weight: .semibold))
+                        .foregroundStyle(Brand.muted)
+                }
+            }
+            .frame(height: 190)
+            .clipped()
+            HStack(spacing: 6) {
+                Image(systemName: tab.shownURL?.scheme == EoSites.scheme ? "checkmark.shield.fill" : "globe")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(tab.shownURL?.scheme == EoSites.scheme ? Brand.lime : Brand.coral)
+                Text(tab.name)
+                    .font(.system(.caption, design: .rounded, weight: .semibold))
+                    .foregroundStyle(Brand.text)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+        }
+        .background(Brand.card)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(selected ? Brand.coral : Brand.line, lineWidth: selected ? 2.5 : 1)
+        )
+        .overlay(alignment: .topTrailing) {
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .heavy))
+                    .foregroundStyle(Brand.text)
+                    .frame(width: 24, height: 24)
+                    .background(.black.opacity(0.55), in: Circle())
+            }
+            .padding(7)
+            .accessibilityLabel("Close \(tab.name)")
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .onTapGesture(perform: onOpen)
     }
 }
 

@@ -36,22 +36,51 @@ public enum AccountRecord {
         public let endpoint: String
         /// When `name` last changed on Ego Desktop (unix seconds); 0 when it doesn't say.
         public let nameAt: Int64
+        /// After a post-quantum switch: the key before it, which still opens messages until `prevUntil`.
+        public let prevKeyHex: String
+        public let prevUntil: Int64
+        /// The conversation is on a post-quantum key.
+        public let pq: Bool
 
         public var id: String { address }
 
-        public init(address: String, name: String, ed25519: String, sharedKeyHex: String, endpoint: String = "", nameAt: Int64 = 0) {
+        public init(address: String, name: String, ed25519: String, sharedKeyHex: String, endpoint: String = "", nameAt: Int64 = 0,
+                    prevKeyHex: String = "", prevUntil: Int64 = 0, pq: Bool = false) {
             self.address = address
             self.name = name
             self.ed25519 = ed25519
             self.sharedKeyHex = sharedKeyHex
             self.endpoint = endpoint
             self.nameAt = nameAt
+            self.prevKeyHex = prevKeyHex
+            self.prevUntil = prevUntil
+            self.pq = pq
+        }
+
+        /// The keys that open this conversation's messages now, newest first.
+        public func keys(now: Int64) -> [String] {
+            !prevKeyHex.isEmpty && now <= prevUntil && prevKeyHex != sharedKeyHex ? [sharedKeyHex, prevKeyHex] : [sharedKeyHex]
         }
 
         enum CodingKeys: String, CodingKey {
-            case address, name, ed25519, endpoint
+            case address, name, ed25519, endpoint, pq
             case sharedKeyHex = "shared_key_hex"
             case nameAt = "name_at"
+            case prevKeyHex = "prev_key_hex"
+            case prevUntil = "prev_until"
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(address, forKey: .address)
+            try c.encode(name, forKey: .name)
+            try c.encode(ed25519, forKey: .ed25519)
+            try c.encode(sharedKeyHex, forKey: .sharedKeyHex)
+            try c.encode(endpoint, forKey: .endpoint)
+            try c.encode(nameAt, forKey: .nameAt)
+            if !prevKeyHex.isEmpty { try c.encode(prevKeyHex, forKey: .prevKeyHex) }
+            if prevUntil != 0 { try c.encode(prevUntil, forKey: .prevUntil) }
+            if pq { try c.encode(pq, forKey: .pq) }
         }
 
         public init(from decoder: Decoder) throws {
@@ -62,6 +91,9 @@ public enum AccountRecord {
             sharedKeyHex = try c.decode(String.self, forKey: .sharedKeyHex)
             endpoint = try c.decodeIfPresent(String.self, forKey: .endpoint) ?? ""
             nameAt = try c.decodeIfPresent(Int64.self, forKey: .nameAt) ?? 0
+            prevKeyHex = try c.decodeIfPresent(String.self, forKey: .prevKeyHex) ?? ""
+            prevUntil = try c.decodeIfPresent(Int64.self, forKey: .prevUntil) ?? 0
+            pq = try c.decodeIfPresent(Bool.self, forKey: .pq) ?? false
         }
     }
 
@@ -186,6 +218,9 @@ public enum AccountRecord {
         public var nameAt: Int64 = 0
         public var blocks: [Block] = []
         public var renames: [Rename] = []
+        /// This phone opens v2 (X25519 + ML-KEM) envelopes. Ego Desktop then tells
+        /// contacts they may seal to this wallet with v2.
+        public var dm2: Bool = false
 
         public init(v: UInt32 = 1, name: String = "", bundle: String = "", contacts: [Contact] = [], files: [File] = [], payments: [HistoryItem] = [], sent: [Sent] = []) {
             self.v = v
@@ -198,7 +233,7 @@ public enum AccountRecord {
         }
 
         enum CodingKeys: String, CodingKey {
-            case v, name, bundle, contacts, files, payments, sent, avatar, token, blocks, renames
+            case v, name, bundle, contacts, files, payments, sent, avatar, token, blocks, renames, dm2
             case wantHistory = "want_history"
             case avatarAt = "avatar_at"
             case nameAt = "name_at"
@@ -220,6 +255,7 @@ public enum AccountRecord {
             nameAt = try c.decodeIfPresent(Int64.self, forKey: .nameAt) ?? 0
             blocks = try c.decodeIfPresent([Block].self, forKey: .blocks) ?? []
             renames = try c.decodeIfPresent([Rename].self, forKey: .renames) ?? []
+            dm2 = try c.decodeIfPresent(Bool.self, forKey: .dm2) ?? false
         }
     }
 

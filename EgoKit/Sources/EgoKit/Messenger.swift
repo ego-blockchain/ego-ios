@@ -187,9 +187,31 @@ public enum Messenger {
         public let profiles: [HistoryProfile]?
         /// A profile update's own display name; absent from older versions.
         public let name: String?
+        public let fromKyber: String?
+        /// The signature on a contact request or answer; absent from older apps.
+        public let sig: ContactSig?
+        // pq_key, pq_rekey and pq_rekey_ack
+        public let mlkem: String?
+        public let dm2: Bool?
+        public let base: String?
+        public let kemCt: String?
+        public let eph: String?
+        public let confirm: String?
+        public let edSig: String?
+        public let dilPk: String?
+        public let dilSig: String?
+
+        public var pqSignature: MessengerPQ.Signature {
+            MessengerPQ.Signature(ed: edSig ?? "", dilPk: dilPk ?? "", dilSig: dilSig ?? "")
+        }
 
         enum CodingKeys: String, CodingKey {
-            case type, bundle, seq, approved, avatar, from, to, messages, profiles, name
+            case type, bundle, seq, approved, avatar, from, to, messages, profiles, name, sig, mlkem, dm2, base, eph, confirm
+            case fromKyber = "from_kyber"
+            case kemCt = "kem_ct"
+            case edSig = "ed_sig"
+            case dilPk = "dil_pk"
+            case dilSig = "dil_sig"
             case fromAddr = "from_addr"
             case fromName = "from_name"
             case fromEd25519 = "from_ed25519"
@@ -201,15 +223,51 @@ public enum Messenger {
         }
     }
 
-    public enum Outgoing {
-        public static func contactRequest(from: String, name: String, ed25519Hex: String, sharedKeyHex: String, token: String) -> [String: Any] {
-            ["type": "contact_request", "from_addr": from, "from_name": name, "from_ed25519": ed25519Hex, "from_kyber": "",
-             "from_shared_key": sharedKeyHex, "from_endpoint": "", "bundle_token": token.isEmpty ? NSNull() : token]
+    /// `sig` on a contact request or answer: Ed25519 and Dilithium over the fields, for `to`.
+    public struct ContactSig: Decodable, Equatable, Sendable {
+        public let to: String
+        public let ed: String
+        public let dilPk: String
+        public let dilSig: String
+
+        enum CodingKeys: String, CodingKey {
+            case to, ed
+            case dilPk = "dil_pk"
+            case dilSig = "dil_sig"
         }
 
-        public static func contactResponse(from: String, name: String, ed25519Hex: String, approved: Bool, sharedKeyHex: String) -> [String: Any] {
-            ["type": "contact_response", "from_addr": from, "from_name": name, "from_ed25519": ed25519Hex, "from_kyber": "",
-             "approved": approved, "shared_key": sharedKeyHex, "from_endpoint": ""]
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            to = try c.decodeIfPresent(String.self, forKey: .to) ?? ""
+            ed = try c.decodeIfPresent(String.self, forKey: .ed) ?? ""
+            dilPk = try c.decodeIfPresent(String.self, forKey: .dilPk) ?? ""
+            dilSig = try c.decodeIfPresent(String.self, forKey: .dilSig) ?? ""
+        }
+    }
+
+    public enum Outgoing {
+        /// A contact request to `to`, signed with Ed25519 and Dilithium when `seed` is given.
+        public static func contactRequest(from: String, to: String = "", name: String, ed25519Hex: String, sharedKeyHex: String, token: String, seed: [UInt8]? = nil) -> [String: Any] {
+            var fields: [String: Any] = ["type": "contact_request", "from_addr": from, "from_name": name, "from_ed25519": ed25519Hex, "from_kyber": "",
+                                         "from_shared_key": sharedKeyHex, "from_endpoint": "", "bundle_token": token.isEmpty ? NSNull() : token]
+            if let seed, !to.isEmpty {
+                let signed = MessengerPQ.ContactFields(kind: "request", from: from, to: to, name: name, ed25519: ed25519Hex, kyber: "",
+                                                       sharedKey: sharedKeyHex, endpoint: "", extra: token)
+                if let sig = try? MessengerPQ.contactSig(seed: seed, signed) { fields["sig"] = sig }
+            }
+            return fields
+        }
+
+        /// An answer to a contact request from `to`, signed when `seed` is given.
+        public static func contactResponse(from: String, to: String = "", name: String, ed25519Hex: String, approved: Bool, sharedKeyHex: String, seed: [UInt8]? = nil) -> [String: Any] {
+            var fields: [String: Any] = ["type": "contact_response", "from_addr": from, "from_name": name, "from_ed25519": ed25519Hex, "from_kyber": "",
+                                         "approved": approved, "shared_key": sharedKeyHex, "from_endpoint": ""]
+            if let seed, !to.isEmpty {
+                let signed = MessengerPQ.ContactFields(kind: "response", from: from, to: to, name: name, ed25519: ed25519Hex, kyber: "",
+                                                       sharedKey: sharedKeyHex, endpoint: "", extra: approved ? "approved" : "declined")
+                if let sig = try? MessengerPQ.contactSig(seed: seed, signed) { fields["sig"] = sig }
+            }
+            return fields
         }
 
         public static func receipt(read: Bool, from: String, to: String, ids: [String]) -> [String: Any] {
@@ -275,8 +333,13 @@ public enum Messenger {
         else { return nil }
         let raw = shared.withUnsafeBytes { Array($0) }
         let key = Blake3.deriveKey(context: "ego dm seal v1", material: raw)
-        guard let plain = aesOpen(key: key, nonce: nonce, sealed: ct) else { return nil }
-        return try? JSONDecoder().decode(Inner.self, from: plain)
+        if let plain = aesOpen(key: key, nonce: nonce, sealed: ct) {
+            return try? JSONDecoder().decode(Inner.self, from: plain)
+        }
+        // A v2 (X25519 + ML-KEM) envelope: the library opens both kinds.
+        guard ct.count > 1088 + 16,
+              let text = try? MessengerPQ.open(seed: seed, ephPub: sealed.ephPub, nonce: sealed.nonce, ct: sealed.ct) else { return nil }
+        return try? JSONDecoder().decode(Inner.self, from: Data(text.utf8))
     }
 
     public static func publicKey(ed25519 text: String) -> [UInt8]? {
@@ -297,6 +360,14 @@ public enum Messenger {
     public static func alert(for fields: [String: Any], to: String) -> String {
         guard fields["type"] as? String == "contact_request", let from = fields["from_addr"] as? String, from != to else { return "" }
         return alertRequest
+    }
+
+    /// Seals for `to`: in the v2 envelope when they gave an ML-KEM key and said they open v2.
+    public static func seal(_ plaintext: Data, to: String, ed25519: [UInt8], mlkem: String?, alert: String = "") throws -> Sealed {
+        guard let mlkem, MessengerPQ.isKemPublic(mlkem) else { return try seal(plaintext, to: to, ed25519: ed25519, alert: alert) }
+        let e = try MessengerPQ.seal(String(decoding: plaintext, as: UTF8.self), toEd25519: ed25519, mlkem: mlkem)
+        let id = Hex.encode(Array(Blake3.hash(Array(e.ct.utf8)).prefix(16)))
+        return Sealed(to: to, ephPub: e.ephPub, nonce: e.nonce, ct: e.ct, id: id, alert: alert)
     }
 
     public static func seal(_ plaintext: Data, to: String, ed25519: [UInt8], alert: String = "") throws -> Sealed {
@@ -371,6 +442,15 @@ public enum Messenger {
         var c = chain(shared: shared, sending: sending, me: me, peer: peer)
         for _ in 1..<seq { c = next(c) }
         return messageKey(c)
+    }
+
+    /// Opens a chat bundle with the first of `keys` that works: the conversation key, then
+    /// after a post-quantum switch the previous key while it's still within its 14 days.
+    public static func decrypt(_ bundle: Bundle, seq: UInt64, me: String, keys: [String], ratchet: RatchetCache? = nil) -> (text: String, key: String)? {
+        for key in keys where !key.isEmpty {
+            if let text = decrypt(bundle, seq: seq, me: me, sharedKeyHex: key, ratchet: ratchet) { return (text, key) }
+        }
+        return nil
     }
 
     public static func decrypt(_ bundle: Bundle, seq: UInt64, me: String, sharedKeyHex: String, ratchet: RatchetCache? = nil) -> String? {
