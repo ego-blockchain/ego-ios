@@ -50,6 +50,33 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(EgoStorage.planMemo(for: mega, billing: .annual), "credits_pay:39990:plan:Mega:annual")
     }
 
+    func testSmallPlansCostLessFromTheCutAndOnlyKnownGatewayPricesCount() {
+        let basic = EgoStorage.plans.first { $0.id == "basic" }!
+        let cut = EgoStorage.priced(basic, at: EgoStorage.priceCutFromHeight)
+        XCTAssertEqual(EgoStorage.planMemo(for: cut, billing: .monthly), "credits_pay:59:plan:Basic:monthly")
+        XCTAssertEqual(EgoStorage.planMemo(for: cut, billing: .annual), "credits_pay:590:plan:Basic:annual")
+        XCTAssertEqual(EgoStorage.priced(basic, at: 10).credits(.monthly), 79)
+        let mega = EgoStorage.plans.first { $0.id == "mega" }!
+        XCTAssertEqual(EgoStorage.priced(mega, at: EgoStorage.priceCutFromHeight).credits(.monthly), 3999)
+
+        let listing = EgoStorage.listing([
+            ("Basic", "monthly", 0.59), ("Basic", "annual", 5.90),
+            ("Pro", "monthly", 0.01), ("Pro", "annual", 0.10),
+            ("Max", "monthly", 3.99), ("Max", "annual", 39.90),
+        ])
+        let open = EgoStorage.openPlans(listing)
+        XCTAssertEqual(open.first { $0.id == "basic" }?.credits(.monthly), 59)
+        XCTAssertEqual(open.first { $0.id == "pro" }?.credits(.monthly), 199)
+        XCTAssertEqual(open.first { $0.id == "max" }?.credits(.annual), 3990)
+        XCTAssertEqual(EgoStorage.openPlans(nil).first { $0.id == "basic" }?.credits(.monthly), 79)
+
+        let old = EgoStorage.subscription(in: [egusd("credits_pay:79:plan:Basic:monthly", at: 0)], of: me, egocPriceMicroUsd: nil)!
+        XCTAssertEqual(EgoStorage.current(old.plan, in: open).credits(.monthly), 59)
+        XCTAssertNil(old.renewalShortfall(credits: 59, open: open))
+        XCTAssertEqual(old.renewalShortfall(credits: 59), 20)
+        XCTAssertNil(EgoStorage.subscription(in: [egusd("credits_pay:59:plan:Basic:monthly", at: 0)], of: me, egocPriceMicroUsd: nil))
+    }
+
     func testNewestValidPlanSetsTheQuota() {
         let history = [
             egusd("credits_pay:79:plan:Basic:monthly", at: 1_000),

@@ -44,6 +44,52 @@ public enum EgoStorage {
         /// The price in EGUSD credits, one cent each.
         public func credits(_ billing: Billing) -> UInt64 { UInt64((priceUsd(billing) * 100).rounded()) }
         public var isFree: Bool { monthlyUsd == 0 }
+
+        public func repriced(_ price: Price) -> Plan {
+            Plan(id: id, name: name, gb: gb, monthlyUsd: price.monthly, annualUsd: price.annual,
+                 highlight: highlight, opensAtHeight: opensAtHeight)
+        }
+    }
+
+    public struct Price: Equatable, Sendable {
+        public let monthly: Double
+        public let annual: Double
+
+        public init(monthly: Double, annual: Double) {
+            self.monthly = monthly
+            self.annual = annual
+        }
+    }
+
+    public struct Listing: Equatable, Sendable {
+        public let names: Set<String>
+        public let prices: [String: Price]
+
+        public init(names: Set<String>, prices: [String: Price]) {
+            self.names = names
+            self.prices = prices
+        }
+    }
+
+    public static let priceCutFromHeight: UInt64 = 176_000
+
+    static let priceCuts: [String: Price] = [
+        "Basic": Price(monthly: 0.59, annual: 5.90),
+        "Pro": Price(monthly: 1.49, annual: 14.90),
+        "Max": Price(monthly: 3.99, annual: 39.90),
+    ]
+
+    public static func priced(_ plan: Plan, at height: UInt64) -> Plan {
+        guard height >= priceCutFromHeight, let cut = priceCuts[plan.name] else { return plan }
+        return plan.repriced(cut)
+    }
+
+    static func knownPrices(of plan: Plan) -> [Price] {
+        [Price(monthly: plan.monthlyUsd, annual: plan.annualUsd)] + (priceCuts[plan.name].map { [$0] } ?? [])
+    }
+
+    public static func current(_ plan: Plan, in open: [Plan]) -> Plan {
+        open.first { $0.name == plan.name } ?? plan
     }
 
     /// The same plans and prices as Ego Desktop's Storage page.
@@ -61,8 +107,30 @@ public enum EgoStorage {
 
     /// The plans on sale, given the names a gateway's storage.plans lists; a gateway
     /// that can't say leaves only the plans open from the start.
-    public static func openPlans(listed names: Set<String>?) -> [Plan] {
-        plans.filter { $0.opensAtHeight == 0 || names?.contains($0.name) == true }
+    public static func openPlans(listed names: Set<String>?, prices: [String: Price] = [:]) -> [Plan] {
+        plans.filter { $0.opensAtHeight == 0 || names?.contains($0.name) == true }.map { plan in
+            guard let price = prices[plan.name], knownPrices(of: plan).contains(price) else { return plan }
+            return plan.repriced(price)
+        }
+    }
+
+    public static func listing(_ rows: [(name: String, billing: String?, priceUsd: Double?)]) -> Listing {
+        var monthly: [String: Double] = [:]
+        var annual: [String: Double] = [:]
+        for row in rows {
+            guard let usd = row.priceUsd else { continue }
+            if row.billing == Billing.monthly.rawValue { monthly[row.name] = usd }
+            if row.billing == Billing.annual.rawValue { annual[row.name] = usd }
+        }
+        var prices: [String: Price] = [:]
+        for (name, m) in monthly {
+            if let a = annual[name] { prices[name] = Price(monthly: m, annual: a) }
+        }
+        return Listing(names: Set(rows.map(\.name)), prices: prices)
+    }
+
+    public static func openPlans(_ listing: Listing?) -> [Plan] {
+        openPlans(listed: listing?.names, prices: listing?.prices ?? [:])
     }
 
     public struct Subscription: Equatable, Sendable {
@@ -82,8 +150,8 @@ public enum EgoStorage {
         }
 
         /// The EGUSD credits missing to renew, if `credits` won't cover it.
-        public func renewalShortfall(credits: UInt64) -> UInt64? {
-            let cost = plan.credits(billing)
+        public func renewalShortfall(credits: UInt64, open: [Plan] = []) -> UInt64? {
+            let cost = EgoStorage.current(plan, in: open).credits(billing)
             return credits < cost ? cost - credits : nil
         }
     }
@@ -101,7 +169,7 @@ public enum EgoStorage {
     private static func paid(_ name: Substring, _ billing: Substring, height: UInt64) -> (Plan, Billing)? {
         guard let plan = plans.first(where: { !$0.isFree && $0.name == name && height >= $0.opensAtHeight }),
               let billing = Billing(rawValue: String(billing)) else { return nil }
-        return (plan, billing)
+        return (priced(plan, at: height), billing)
     }
 
     /// The plan a payment buys, checked as Ego Desktop's quota check does.

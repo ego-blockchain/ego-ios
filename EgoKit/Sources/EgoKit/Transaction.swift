@@ -27,6 +27,8 @@ public struct SignedTransaction: Codable, Equatable {
     /// bytes as `signature`, both hex. Empty in transactions saved by older builds.
     public var dilithiumPubkey: String = ""
     public var dilithiumSignature: String = ""
+    public var contractAddr: String = ""
+    public var entrypoint: String = ""
 
     enum CodingKeys: String, CodingKey {
         case hash, from, to, amount, memo, timestamp, signature, status, nonce
@@ -38,6 +40,8 @@ public struct SignedTransaction: Codable, Equatable {
         case callArgs = "call_args"
         case dilithiumPubkey = "dilithium_pubkey"
         case dilithiumSignature = "dilithium_signature"
+        case contractAddr = "contract_addr"
+        case entrypoint
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -59,6 +63,8 @@ public struct SignedTransaction: Codable, Equatable {
         if !callArgs.isEmpty { try c.encode(callArgs, forKey: .callArgs) }
         if !dilithiumPubkey.isEmpty { try c.encode(dilithiumPubkey, forKey: .dilithiumPubkey) }
         if !dilithiumSignature.isEmpty { try c.encode(dilithiumSignature, forKey: .dilithiumSignature) }
+        if !contractAddr.isEmpty { try c.encode(contractAddr, forKey: .contractAddr) }
+        if !entrypoint.isEmpty { try c.encode(entrypoint, forKey: .entrypoint) }
     }
 }
 
@@ -82,7 +88,9 @@ extension SignedTransaction {
             chainId: try c.decode(Int.self, forKey: .chainId),
             callArgs: try c.decodeIfPresent(String.self, forKey: .callArgs) ?? "",
             dilithiumPubkey: try c.decodeIfPresent(String.self, forKey: .dilithiumPubkey) ?? "",
-            dilithiumSignature: try c.decodeIfPresent(String.self, forKey: .dilithiumSignature) ?? ""
+            dilithiumSignature: try c.decodeIfPresent(String.self, forKey: .dilithiumSignature) ?? "",
+            contractAddr: try c.decodeIfPresent(String.self, forKey: .contractAddr) ?? "",
+            entrypoint: try c.decodeIfPresent(String.self, forKey: .entrypoint) ?? ""
         )
     }
 }
@@ -176,6 +184,27 @@ public enum Transactions {
         guard EgoAddress.isValid(to) else { throw TransactionError.badRecipient }
         guard amount > 0 else { throw TransactionError.zeroAmount }
         return try sign(key: key, to: to, amount: amount, nonce: nonce, fee: fee, memo: memo, txType: "transfer", timestamp: timestamp, version: version)
+    }
+
+    public static func contractCall(
+        key: EgoKey,
+        contract: String,
+        entrypoint: String,
+        argsHex: String,
+        nonce: UInt64,
+        fee: UInt64 = ContractCalls.fee,
+        timestamp: Int64 = Int64(Date().timeIntervalSince1970)
+    ) throws -> SignedTransaction {
+        guard ContractCalls.isContractAddress(contract) else { throw ContractCallError.badContract }
+        guard ContractCalls.isFunctionName(entrypoint) else { throw ContractCallError.badFunction }
+        guard ContractCalls.isArgsHex(argsHex) else { throw ContractCallError.badArguments(ContractCallError.hexRule) }
+        var tx = try sign(key: key, to: contract, amount: 0, nonce: nonce, fee: fee,
+                          memo: ContractCalls.memo(entrypoint: entrypoint, argsHex: argsHex),
+                          txType: ContractCalls.txType, timestamp: timestamp, version: 3)
+        tx.contractAddr = contract
+        tx.entrypoint = entrypoint
+        tx.callArgs = argsHex
+        return tx
     }
 
     public static func sign(

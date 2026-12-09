@@ -273,12 +273,17 @@ public final class GatewayClient: @unchecked Sendable {
         return found?.hash == hash
     }
 
-    /// The names of the storage plans this gateway sells now (Ultra and Mega only from their block).
-    public func storagePlanNames() async throws -> Set<String> {
-        struct Listed: Decodable { let name: String }
+    /// The storage plans this gateway sells now and their prices (Ultra and Mega only from their block).
+    public func storagePlanList() async throws -> EgoStorage.Listing {
+        struct Listed: Decodable {
+            let name: String
+            let billing: String?
+            let priceUsd: Double?
+            enum CodingKeys: String, CodingKey { case name, billing, priceUsd = "price_usd" }
+        }
         struct Plans: Decodable { let plans: [Listed] }
         let answer: Plans = try await call("storage.plans", Empty())
-        return Set(answer.plans.map(\.name))
+        return EgoStorage.listing(answer.plans.map { ($0.name, $0.billing, $0.priceUsd) })
     }
 
     public func storageCapacity() async throws -> StorageCapacity {

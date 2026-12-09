@@ -125,10 +125,10 @@ final class StorageStore: ObservableObject {
         async let cap = try? app.perform { try await $0.storageCapacity() }
         async let price = try? app.egocPriceMicroUsd()
         async let history = try? app.longHistory()
-        async let listed = try? app.perform { try await $0.storagePlanNames() }
+        async let listed = try? app.perform { try await $0.storagePlanList() }
         let (c, p, h, l) = await (cap, price, history, listed)
         if let c { capacity = c }
-        if let l { openPlans = EgoStorage.openPlans(listed: l) }
+        if let l { openPlans = EgoStorage.openPlans(l) }
         if let p { priceMicroUsd = p }
         if let h {
             subscription = EgoStorage.subscription(in: h, of: owner, egocPriceMicroUsd: p ?? priceMicroUsd)
@@ -323,12 +323,13 @@ final class StorageStore: ObservableObject {
     /// The wallet signs it, so this happens when Ego Wallet is open and unlocked.
     func renewIfDue() async {
         guard autoRenew, let app, let s = subscription, s.confirmed, !s.plan.isFree else { return }
-        let cost = s.plan.credits(s.billing)
+        let renewal = EgoStorage.current(s.plan, in: openPlans)
+        let cost = renewal.credits(s.billing)
         let have = app.spendableCredits ?? 0
         if s.active(now: now) {
             // In the last 10 days, say so if the wallet can't cover the renewal.
             // Background alerts send the same warning while Ego Wallet is closed.
-            if s.renewsSoon(now: now), let known = app.spendableCredits, s.renewalShortfall(credits: known) != nil {
+            if s.renewsSoon(now: now), let known = app.spendableCredits, s.renewalShortfall(credits: known, open: openPlans) != nil {
                 let date = Date(timeIntervalSince1970: TimeInterval(s.expiresAt)).formatted(date: .abbreviated, time: .omitted)
                 renewNote = "\(s.plan.name) renews on \(date) for \(EGUSD.format(cost)) EGUSD and you have \(EGUSD.format(known)). Convert some EGOC to EGUSD before then so your space doesn't lapse."
             } else {
@@ -345,7 +346,7 @@ final class StorageStore: ObservableObject {
         }
         UserDefaults.standard.set(Int(s.expiresAt), forKey: renewedForKey)
         do {
-            _ = try await app.payStoragePlan(s.plan, billing: s.billing)
+            _ = try await app.payStoragePlan(renewal, billing: s.billing)
             renewNote = nil
             if let h = try? await app.longHistory() {
                 subscription = EgoStorage.subscription(in: h, of: owner, egocPriceMicroUsd: priceMicroUsd)
