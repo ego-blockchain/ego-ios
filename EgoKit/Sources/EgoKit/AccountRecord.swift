@@ -297,16 +297,16 @@ public enum AccountRecord {
         let data = combined.base64EncodedString()
         let owner = key.address
         let sig = try key.sign(signingBytes(owner: owner, slot: slot, ver: ver, data: data))
-        return Envelope(owner: owner, pubkey: Hex.encode(key.publicKey), slot: slot, ver: ver, data: data, sig: Hex.encode(sig))
+        return Envelope(owner: owner, pubkey: key.wireKey, slot: slot, ver: ver, data: data, sig: Hex.encode(sig))
     }
 
     public static func isGenuine(_ envelope: Envelope, owner: String, slot: String) -> Bool {
         guard envelope.owner == owner, envelope.slot == slot, envelope.ver > 0,
-              let pk = Hex.decode(envelope.pubkey), pk.count == 32,
+              let pk = Hex.decode(envelope.pubkey),
               let sig = Hex.decode(envelope.sig), sig.count == 64,
-              EgoAddress.from(publicKey: pk) == owner
+              EgoAddress.of(key: pk, on: EgoNetwork.current) == owner
         else { return false }
-        return EgoKey.verify(signature: sig, message: signingBytes(owner: owner, slot: slot, ver: envelope.ver, data: envelope.data), publicKey: pk)
+        return EgoKey.verify(signature: sig, message: signingBytes(owner: owner, slot: slot, ver: envelope.ver, data: envelope.data), publicKey: Array(pk.prefix(32)))
     }
 
     public static func open(_ envelope: Envelope, with key: EgoKey) throws -> Content {
@@ -349,7 +349,7 @@ public enum AccountRecord {
 
     public static func delivery(of bundle: String, to contact: Contact, ts: Int64, with key: EgoKey) throws -> Delivery {
         let sig = try key.sign(deliverBytes(owner: key.address, to: contact.address, ts: ts, bundle: bundle))
-        return Delivery(owner: key.address, pubkey: Hex.encode(key.publicKey), ts: ts, to: contact.address,
+        return Delivery(owner: key.address, pubkey: key.wireKey, ts: ts, to: contact.address,
                         toEd25519: contact.ed25519, bundle: bundle, sig: Hex.encode(sig))
     }
 }

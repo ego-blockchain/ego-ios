@@ -15,6 +15,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_ego-gateway._tcp</string>
+		<string>_ego-mainnet-gw._tcp</string>
 	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>

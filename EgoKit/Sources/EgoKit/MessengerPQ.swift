@@ -239,7 +239,10 @@ public enum MessengerPQ {
             return .bad("its signature does not verify")
         }
         if EgoAddress.from(publicKey: ed) == fields.from { return .signed }
-        if let dil = Hex.decode(sig.dilPk), !dil.isEmpty, EgoAddress.from(publicKey: dil) == fields.from { return .signed }
+        if let dil = Hex.decode(sig.dilPk), !dil.isEmpty {
+            if EgoAddress.from(publicKey: dil) == fields.from { return .signed }
+            if EgoAddress.of(key: ed + Blake3.hash(dil), on: .mainnet) == fields.from { return .signed }
+        }
         return .bad("the signing key does not own the address it claims")
     }
 

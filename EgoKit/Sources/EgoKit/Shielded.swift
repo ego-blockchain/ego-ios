@@ -7,7 +7,7 @@ import EgoWalletCore
 /// seed, found by asking a gateway which commitments are in the pool, and
 /// spent with a STARK proof made on the phone (ego-wallet-core).
 public enum Shielded {
-    public static let poolAddress = "egot1shieldedpool000000000000000000000000000"
+    public static var poolAddress: String { EgoNetwork.system("shieldedpool000000000000000000000000000") }
     public static let domains = ["desktop", "ext", "ios"]
     public static let phoneDomain = "ios"
     /// Notes are looked for until this many indices in a row are unused, as on Ego Desktop.

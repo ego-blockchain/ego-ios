@@ -19,8 +19,8 @@ enum AlertTarget: Equatable {
 /// signed for, which can only see that mail is waiting, never open it.
 extension AppModel {
     static let refreshTask = "com.egoblockchain.wallet.refresh"
-    private static let seenKey = "alerts.seen"
-    private static let grantKey = "alerts.grant"
+    private static var seenKey: String { EgoNetwork.key("alerts.seen") }
+    private static var grantKey: String { EgoNetwork.key("alerts.grant") }
     private static let readerService = "com.egoblockchain.wallet.alerts"
     private static let readerAccount = "reader"
     private static let txSeenMax = 1_000

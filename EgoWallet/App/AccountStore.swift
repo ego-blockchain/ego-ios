@@ -18,7 +18,7 @@ final class AccountStore: ObservableObject {
     private let phoneURL: URL
 
     private init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let support = EgoNetwork.folder(in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0])
         desktopURL = support.appendingPathComponent("account-desktop.json")
         phoneURL = support.appendingPathComponent("account-phone.json")
     }

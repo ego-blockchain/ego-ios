@@ -136,11 +136,11 @@ public enum EoSites {
 
     public static func verify(_ m: EoManifest, name: String, owner: String) -> Bool {
         guard m.name == name, m.owner == owner, wellFormed(m),
-              let pk = Hex.decode(m.pubkey), pk.count == 32,
+              let pk = Hex.decode(m.pubkey),
               let sig = Hex.decode(m.signature), sig.count == 64,
-              EgoAddress.from(publicKey: pk) == owner
+              EgoAddress.of(key: pk, on: EgoNetwork.current) == owner
         else { return false }
-        return EgoKey.verify(signature: sig, message: signingBytes(m), publicKey: pk)
+        return EgoKey.verify(signature: sig, message: signingBytes(m), publicKey: Array(pk.prefix(32)))
     }
 
     public static func lookup(_ m: EoManifest, path raw: String) -> EoSiteFile? {

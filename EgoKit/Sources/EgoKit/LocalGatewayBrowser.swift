@@ -8,7 +8,7 @@ import Network
 /// the TXT record. Each service is resolved to an IPv4 address once, and the
 /// phone pins the advertised certificate when it connects.
 public final class LocalGatewayBrowser: @unchecked Sendable {
-    public static let serviceType = "_ego-gateway._tcp"
+    public static var serviceType: String { EgoNetwork.current == .mainnet ? "_ego-mainnet-gw._tcp" : "_ego-gateway._tcp" }
 
     private let queue = DispatchQueue(label: "com.egoblockchain.wallet.local-gateways")
     private let onChange: @Sendable ([Gateway]) -> Void

@@ -77,23 +77,26 @@ final class AppModel: ObservableObject {
     private var outbox: Outbox
     private let snapshotURL: URL
     private let kindHistoryURL: URL
+    let buyBook: BuyBook
     private var flushing = false
     private var flushLoop: Task<Void, Never>?
 
     init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let support = EgoNetwork.folder(in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0])
         let directory = GatewayDirectory(store: FileGatewayStore(url: support.appendingPathComponent("gateways.json")))
         self.directory = directory
         outbox = Outbox(url: support.appendingPathComponent("outbox.json"))
         snapshotURL = support.appendingPathComponent("wallet-snapshot.json")
         kindHistoryURL = support.appendingPathComponent("history-by-kind.json")
+        buyBook = BuyBook(url: support.appendingPathComponent("buys.json"))
         nearby = LocalGatewayBrowser { gateways in
             Task { await directory.setLocal(gateways) }
         }
-        if let stored = vault.storedAddress {
+        if vault.hasWallet {
+            let stored = vault.storedAddress ?? ""
             address = stored
             phase = .locked
-            if let snapshot = WalletSnapshot.load(from: snapshotURL, address: stored) {
+            if !stored.isEmpty, let snapshot = WalletSnapshot.load(from: snapshotURL, address: stored) {
                 balance = snapshot.balance
                 credits = snapshot.credits
                 history = snapshot.history
@@ -187,7 +190,7 @@ final class AppModel: ObservableObject {
     }
 
     func finishSetup(with key: EgoKey) throws {
-        try vault.store(seed: key.seed, address: key.address)
+        try vault.store(seed: key.seed, key: key)
         self.key = key
         address = key.address
         savedByKind = KindHistorySnapshot.load(from: kindHistoryURL, address: key.address)?.lists ?? [:]
@@ -201,6 +204,12 @@ final class AppModel: ObservableObject {
             let seed = try await vault.readSeed(reason: "Unlock your Ego wallet")
             let unlocked = try EgoKey(seed: seed)
             key = unlocked
+            if address != unlocked.address {
+                address = unlocked.address
+                vault.remember(unlocked.address)
+                savedByKind = KindHistorySnapshot.load(from: kindHistoryURL, address: unlocked.address)?.lists ?? [:]
+                queued = outbox.items(from: unlocked.address)
+            }
             AccountStore.shared.load(for: unlocked)
             phase = .ready
             problem = nil
@@ -219,6 +228,36 @@ final class AppModel: ObservableObject {
         }
     }
 
+    static let claimResendAfter: Int64 = 30 * 60
+
+    func followPurchase(_ purchase: Buy.Purchase) async throws -> Buy.Purchase {
+        var p = purchase
+        if p.voucher == nil, !p.received {
+            p = try await Buy.refresh(p)
+            buyBook.save(p)
+        }
+        guard let voucher = p.voucher, !p.received else { return p }
+        guard let key, key.address == p.address else { return p }
+        if !p.claimTx.isEmpty {
+            let sent = p.claimTx
+            if (try? await perform({ try await $0.isConfirmed(hash: sent) })) == true {
+                p.status = "received"
+                buyBook.save(p)
+                Task { await refresh() }
+                return p
+            }
+            if Int64(Date().timeIntervalSince1970) - p.claimSentAt < AppModel.claimResendAfter { return p }
+        }
+        let address = key.address
+        let info = try await perform { try await $0.nonce(of: address) }
+        let hash = try await submit(try Buy.claim(key: key, voucher: voucher, nonce: info.next))
+        p.claimTx = hash
+        p.claimSentAt = Int64(Date().timeIntervalSince1970)
+        p.status = "claiming"
+        buyBook.save(p)
+        return p
+    }
+
     func revealPhrase() async throws -> [String] {
         let reason = "Show your recovery phrase"
         let context = try await vault.authenticate(reason: reason)
@@ -233,7 +272,7 @@ final class AppModel: ObservableObject {
     }
 
     func lock() {
-        guard vault.storedAddress != nil else { return }
+        guard vault.hasWallet else { return }
         key = nil
         phase = .locked
     }

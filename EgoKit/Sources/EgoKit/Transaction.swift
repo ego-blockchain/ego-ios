@@ -220,6 +220,8 @@ public enum Transactions {
     ) throws -> SignedTransaction {
         guard memo.utf8.count <= maxMemoBytes else { throw TransactionError.memoTooLong }
         let from = key.address
+        guard !from.isEmpty else { throw Dilithium.Failure.unavailable }
+        let version = EgoNetwork.current == .mainnet ? 3 : version
         let bytes = version >= 3
             ? signingBytesV3(from: from, to: to, amount: amount, nonce: nonce, timestamp: timestamp, chainId: EgoNetwork.chainId,
                              fee: fee, priorityFee: 0, txType: txType, memo: memo)

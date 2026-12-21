@@ -1,3 +1,4 @@
+import EgoKit
 import SwiftUI
 import UserNotifications
 
@@ -8,6 +9,7 @@ struct EgoWalletApp: App {
     @Environment(\.scenePhase) private var phase
 
     init() {
+        EgoNetwork.current = EgoNetwork.saved()
         UNUserNotificationCenter.current().delegate = NotificationRelay.shared
     }
 

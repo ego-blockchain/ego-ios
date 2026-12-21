@@ -4,7 +4,7 @@ import Foundation
 /// market_close_offer do: a market operation sent to the escrow address, moving
 /// no coins, whose body rides in call_args and whose memo names the body's hash.
 public enum MarketOps {
-    public static let escrowAddress = "egot1marketescrow000000000000000000000000000"
+    public static var escrowAddress: String { EgoNetwork.system("marketescrow000000000000000000000000000") }
     static let bodyDomain = "ego/market/body/v1:"
 
     public static let postOffer = "market_offer"

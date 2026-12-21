@@ -45,7 +45,7 @@ struct SendView: View {
                 )
                 NoteCard(text: "A payment can't be reversed once it's sent.", icon: "exclamationmark.shield.fill", tint: Brand.warning)
             } else {
-                AddressInput(label: "To", placeholder: "egot1…", text: $recipient,
+                AddressInput(label: "To", placeholder: EgoNetwork.current.prefix + "…", text: $recipient,
                              problem: recipientOK ? nil : "That isn't an Ego address.")
                 AmountInput(
                     label: "Amount", unit: "EGOC", text: $amountText,
@@ -302,7 +302,7 @@ struct PayEGUSDView: View {
                     NoteCard(text: "You don't have any EGUSD yet. Convert some EGOC first.")
                     Button("Convert EGOC") { converting = true }.buttonStyle(SecondaryButtonStyle())
                 }
-                AddressInput(label: "To", placeholder: "egot1…", text: $recipient,
+                AddressInput(label: "To", placeholder: EgoNetwork.current.prefix + "…", text: $recipient,
                              problem: recipientOK ? nil : to == model.address ? "You can't pay yourself." : "That isn't an Ego address.")
                 AmountInput(
                     label: "Amount", unit: "EGUSD", text: $amountText,
@@ -617,7 +617,7 @@ struct UnshieldSheet: View {
                 GlassField(label: "Send to", icon: "arrow.down.to.line") {
                     Toggle("Another address", isOn: $toOther.animation()).tint(Brand.lime).foregroundStyle(Brand.text)
                     if toOther {
-                        TextField("egot1…", text: $recipient, axis: .vertical)
+                        TextField(EgoNetwork.current.prefix + "…", text: $recipient, axis: .vertical)
                             .font(.system(.callout, design: .monospaced))
                             .foregroundStyle(Brand.text)
                             .textInputAutocapitalization(.never)

@@ -1,3 +1,4 @@
+import EgoKit
 import Foundation
 @preconcurrency import LocalAuthentication
 import Security
@@ -23,11 +24,20 @@ struct SeedVault {
     private let account = "seed"
     private let addressKey = "ego.wallet.address"
 
-    var storedAddress: String? {
-        UserDefaults.standard.string(forKey: addressKey)
+    var hasWallet: Bool {
+        UserDefaults.standard.string(forKey: addressKey) != nil
     }
 
-    func store(seed: [UInt8], address: String) throws {
+    var storedAddress: String? {
+        UserDefaults.standard.string(forKey: EgoNetwork.key(addressKey))
+    }
+
+    func remember(_ address: String) {
+        guard !address.isEmpty else { return }
+        UserDefaults.standard.set(address, forKey: EgoNetwork.key(addressKey))
+    }
+
+    func store(seed: [UInt8], key: EgoKey) throws {
         delete()
         var error: Unmanaged<CFError>?
         guard let access = SecAccessControlCreateWithFlags(
@@ -50,7 +60,9 @@ struct SeedVault {
             throw VaultError.noPasscode
         }
         guard status == errSecSuccess else { throw VaultError.keychain(status) }
-        UserDefaults.standard.set(address, forKey: addressKey)
+        UserDefaults.standard.set(key.address(on: .testnet), forKey: addressKey)
+        let mainnet = key.address(on: .mainnet)
+        if !mainnet.isEmpty { UserDefaults.standard.set(mainnet, forKey: addressKey + ".mainnet") }
     }
 
     /// Asks for Face ID, or the passcode if Face ID isn't available. Passing
@@ -107,5 +119,6 @@ struct SeedVault {
         ]
         SecItemDelete(query as CFDictionary)
         UserDefaults.standard.removeObject(forKey: addressKey)
+        UserDefaults.standard.removeObject(forKey: addressKey + ".mainnet")
     }
 }

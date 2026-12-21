@@ -41,11 +41,11 @@ public struct GatewayAnnouncement: Codable, Equatable, Hashable {
               ts >= now - GatewayAnnouncement.maxAge,
               certSha256.count == 64,
               certSha256.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
-              let pk = Hex.decode(pubkey), pk.count == 32,
+              let pk = Hex.decode(pubkey),
               let signature = Hex.decode(sig), signature.count == 64,
-              EgoAddress.from(publicKey: pk) == node
+              EgoAddress.of(key: pk, on: EgoNetwork.current) == node
         else { return false }
-        return EgoKey.verify(signature: signature, message: signingBytes, publicKey: pk)
+        return EgoKey.verify(signature: signature, message: signingBytes, publicKey: Array(pk.prefix(32)))
     }
 
     public static func isPublicEndpoint(_ endpoint: String) -> Bool {
@@ -128,11 +128,18 @@ public final class FileGatewayStore: GatewayStore, @unchecked Sendable {
 }
 
 public actor GatewayDirectory {
-    public static let bootstrapURLs = [
-        "https://rpc.egoblockchain.com/gateways",
-        "https://rpc2.egoblockchain.com/gateways",
-        "https://rpc3.egoblockchain.com/gateways",
-    ].compactMap(URL.init(string:))
+    public static var bootstrapURLs: [URL] {
+        switch EgoNetwork.current {
+        case .testnet:
+            return [
+                "https://rpc.egoblockchain.com/gateways",
+                "https://rpc2.egoblockchain.com/gateways",
+                "https://rpc3.egoblockchain.com/gateways",
+            ].compactMap(URL.init(string:))
+        case .mainnet:
+            return ["https://rpc-mainnet.egoblockchain.com/gateways"].compactMap(URL.init(string:))
+        }
+    }
     public static let maxCached = 200
     static let waveSize = 3
     static let maxTries = 9

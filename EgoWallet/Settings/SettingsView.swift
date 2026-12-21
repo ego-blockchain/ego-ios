@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var confirmRemove = false
     @State private var knownGateways = 0
     @State private var copied = false
+    @State private var chosenChain = EgoNetwork.current
     @StateObject private var gate = AuthGate()
 
 
@@ -95,7 +96,7 @@ struct SettingsView: View {
         GlassCard {
             SectionLabel(text: "Wallet")
             VStack(alignment: .leading, spacing: 6) {
-                Text("Address").font(.caption).foregroundStyle(Brand.muted)
+                Text("Address on \(EgoNetwork.current.name)").font(.caption).foregroundStyle(Brand.muted)
                 Text(app.address)
                     .font(.system(.footnote, design: .monospaced))
                     .foregroundStyle(Brand.text)
@@ -124,6 +125,17 @@ struct SettingsView: View {
     private var networkCard: some View {
         GlassCard {
             SectionLabel(text: "Network")
+            Picker("Blockchain", selection: $chosenChain) {
+                ForEach(EgoChain.allCases, id: \.self) { Text($0.name).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: chosenChain) { _, chain in
+                UserDefaults.standard.set(chain.rawValue, forKey: EgoNetwork.choiceKey)
+            }
+            if chosenChain != EgoNetwork.current {
+                Text("Close Ego Wallet from the app switcher and open it again to use \(chosenChain.name). The same 24 words work on both. Each has its own address, coins and history.")
+                    .font(.caption).foregroundStyle(Brand.warning)
+            }
             infoRow("Internet", app.online ? "Connected" : "Offline", ok: app.online)
             infoRow("Connected through", app.gatewayHost ?? "Not connected yet", ok: app.gatewayHost != nil)
             infoRow("Gateways this phone knows", "\(knownGateways)", ok: nil)

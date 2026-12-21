@@ -72,7 +72,7 @@ public enum ContractCalls {
     }
 
     public static func isContractAddress(_ a: String) -> Bool {
-        (a.utf8.count == 40 && a.utf8.allSatisfy(isLowerHexDigit)) || (a.hasPrefix("egot1") && a.utf8.count <= 100)
+        (a.utf8.count == 40 && a.utf8.allSatisfy(isLowerHexDigit)) || (a.hasPrefix(EgoNetwork.current.prefix) && a.utf8.count <= 100)
     }
 
     public static func isFunctionName(_ f: String) -> Bool {

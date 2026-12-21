@@ -61,7 +61,7 @@ final class StorageStore: ObservableObject {
     private let openedDir: URL
 
     init() {
-        support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        support = EgoNetwork.folder(in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0])
         blocksDir = support.appendingPathComponent("StorageBlocks", isDirectory: true)
         openedDir = FileManager.default.temporaryDirectory.appendingPathComponent("Opened", isDirectory: true)
         try? FileManager.default.createDirectory(at: blocksDir, withIntermediateDirectories: true)

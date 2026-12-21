@@ -32,9 +32,12 @@ public enum GatewayError: Error, Equatable, LocalizedError {
     case badResponse
     /// A gateway asked for more than any real fee: refused before anything is signed.
     case feeTooHigh(UInt64)
+    case wrongChain(Int)
 
     public var errorDescription: String? {
         switch self {
+        case .wrongChain(let id):
+            return "This gateway runs \(id == 0 ? "the mainnet" : "the testnet"), but the app is set to \(EgoNetwork.current.name). Nothing was sent."
         case .feeTooHigh(let fee):
             return "The gateway asked for a network fee of \(Double(fee) / 1_000_000) EGOC, far above normal, so nothing was sent."
         case .unreachable(let why): return "Couldn't reach the Ego network: \(why)"
@@ -77,12 +80,14 @@ public struct NonceInfo: Decodable, Equatable {
     public let feeUegoc: UInt64
     /// The signing format the node wants. Nodes from before version 3 don't send it.
     public let txVersion: Int
+    public var chainId: Int?
 
     enum CodingKeys: String, CodingKey {
         case next
         case lastConfirmed = "last_confirmed"
         case feeUegoc = "fee_uegoc"
         case txVersion = "tx_version"
+        case chainId = "chain_id"
     }
 
     public init(lastConfirmed: UInt64, next: UInt64, feeUegoc: UInt64, txVersion: Int = 2) {
@@ -98,6 +103,7 @@ public struct NonceInfo: Decodable, Equatable {
         next = try c.decode(UInt64.self, forKey: .next)
         feeUegoc = try c.decode(UInt64.self, forKey: .feeUegoc)
         txVersion = try c.decodeIfPresent(Int.self, forKey: .txVersion) ?? 2
+        chainId = try c.decodeIfPresent(Int.self, forKey: .chainId)
     }
 }
 
@@ -248,6 +254,7 @@ public final class GatewayClient: @unchecked Sendable {
     public func nonce(of address: String) async throws -> NonceInfo {
         let info: NonceInfo = try await call("wallet.getNonce", ["address": address])
         guard info.feeUegoc <= NonceInfo.maxFeeUegoc else { throw GatewayError.feeTooHigh(info.feeUegoc) }
+        if let id = info.chainId, id != Int(EgoNetwork.chainId) { throw GatewayError.wrongChain(id) }
         return info
     }
 

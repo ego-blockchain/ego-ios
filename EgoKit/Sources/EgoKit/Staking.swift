@@ -5,7 +5,7 @@ import Foundation
 /// the lock costs 10% ("unstake:early"); a stake vote or report keeps the stake
 /// locked until it ends. Staked EGOC is what gives DAO votes their weight.
 public enum Staking {
-    public static let address = "egot1staking000000000000000000000000000000000"
+    public static var address: String { EgoNetwork.system("staking000000000000000000000000000000000") }
     public static let maxLockDays: UInt32 = 1825
 
     public static func stake(key: EgoKey, amount: UInt64, lockDays: UInt32, nonce: UInt64, fee: UInt64,

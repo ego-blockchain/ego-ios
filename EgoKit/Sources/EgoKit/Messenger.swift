@@ -90,7 +90,7 @@ public enum Messenger {
             let readerHex = Hex.encode(reader)
             let until = now + Messenger.readerGrantDays * 86_400
             let sig = try key.sign(Messenger.readerBytes(owner: key.address, reader: readerHex, until: until))
-            return ReaderGrant(owner: key.address, reader: readerHex, until: until, grant: Hex.encode(sig), pubkey: Hex.encode(key.publicKey))
+            return ReaderGrant(owner: key.address, reader: readerHex, until: until, grant: Hex.encode(sig), pubkey: key.wireKey)
         }
 
         public func needsRenewal(now: Int64) -> Bool {
@@ -719,7 +719,7 @@ public extension GatewayClient {
         }
         let ts = Int64(Date().timeIntervalSince1970)
         let sig = try key.sign(Messenger.getBytes(owner: key.address, ts: ts))
-        let answer: Answer = try await call("mail.get", Params(owner: key.address, ts: ts, since: since, pubkey: Hex.encode(key.publicKey), sig: Hex.encode(sig)))
+        let answer: Answer = try await call("mail.get", Params(owner: key.address, ts: ts, since: since, pubkey: key.wireKey, sig: Hex.encode(sig)))
         return (answer.mail, answer.more ?? false)
     }
 
@@ -756,7 +756,7 @@ public extension GatewayClient {
         struct Answer: Decodable { let sent: Bool }
         let ts = Int64(Date().timeIntervalSince1970)
         let sig = try key.sign(Messenger.sendBytes(by: key.address, to: sealed.to, ts: ts, id: sealed.id))
-        let _: Answer = try await call("mail.send", Params(mail: sealed, by: key.address, ts: ts, pubkey: Hex.encode(key.publicKey), sig: Hex.encode(sig)), at: "storage")
+        let _: Answer = try await call("mail.send", Params(mail: sealed, by: key.address, ts: ts, pubkey: key.wireKey, sig: Hex.encode(sig)), at: "storage")
     }
 
     func askEgoAI(_ question: String, history: [Messenger.AITurn]) async throws -> String {

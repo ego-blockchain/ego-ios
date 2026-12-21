@@ -13,7 +13,7 @@ import UIKit
 final class PushRelay {
     static let shared = PushRelay()
 
-    static let server = URL(string: "https://rpc.egoblockchain.com")!
+    static var server: URL { URL(string: EgoNetwork.current == .mainnet ? "https://rpc-mainnet.egoblockchain.com" : "https://rpc.egoblockchain.com")! }
     static let registerDomain = "ego/push-register/v1"
     static let notifyDomain = "ego/push-notify/v1"
     /// Registered again at least this often, so the server keeps the phone.
@@ -53,31 +53,31 @@ final class PushRelay {
         guard let key = app.key, let token, !registering else { return }
         let muted = MessengerStore.shared.blockedAddresses.sorted()
         let state = "\(key.address)|\(token)|\(Self.env)|\(muted.joined(separator: ","))"
-        let last = defaults.double(forKey: "push.registeredAt")
-        if defaults.string(forKey: "push.registered") == state, Date().timeIntervalSince1970 - last < Self.refreshEvery { return }
+        let last = defaults.double(forKey: EgoNetwork.key("push.registeredAt"))
+        if defaults.string(forKey: EgoNetwork.key("push.registered")) == state, Date().timeIntervalSince1970 - last < Self.refreshEvery { return }
         registering = true
         defer { registering = false }
         let ts = Int64(Date().timeIntervalSince1970)
         guard let sig = try? key.sign(Self.registerBytes(owner: key.address, token: token, env: Self.env, ts: ts, muted: muted)) else { return }
         let body: [String: Any] = [
             "owner": key.address, "token": token, "env": Self.env, "muted": muted, "ts": ts,
-            "pubkey": Hex.encode(key.publicKey), "sig": Hex.encode(sig),
+            "pubkey": key.wireKey, "sig": Hex.encode(sig),
         ]
         if await post("push/register", body) {
-            defaults.set(state, forKey: "push.registered")
-            defaults.set(Date().timeIntervalSince1970, forKey: "push.registeredAt")
+            defaults.set(state, forKey: EgoNetwork.key("push.registered"))
+            defaults.set(Date().timeIntervalSince1970, forKey: EgoNetwork.key("push.registeredAt"))
         }
     }
 
     /// Stops alerts on this iPhone for `key`'s wallet, as when the wallet is removed.
     func unregister(_ key: EgoKey) async {
-        defaults.removeObject(forKey: "push.registered")
+        defaults.removeObject(forKey: EgoNetwork.key("push.registered"))
         guard let token else { return }
         let ts = Int64(Date().timeIntervalSince1970)
         guard let sig = try? key.sign(Self.registerBytes(owner: key.address, token: token, env: "off", ts: ts, muted: [])) else { return }
         _ = await post("push/register", [
             "owner": key.address, "token": token, "env": "off", "muted": [String](), "ts": ts,
-            "pubkey": Hex.encode(key.publicKey), "sig": Hex.encode(sig),
+            "pubkey": key.wireKey, "sig": Hex.encode(sig),
         ])
     }
 
@@ -87,7 +87,7 @@ final class PushRelay {
         guard let sig = try? key.sign(Self.notifyBytes(from: key.address, to: to, id: id, kind: kind, ts: ts, preview: preview)) else { return }
         let body: [String: Any] = [
             "from": key.address, "to": to, "id": id, "kind": kind, "preview": preview, "ts": ts,
-            "pubkey": Hex.encode(key.publicKey), "sig": Hex.encode(sig),
+            "pubkey": key.wireKey, "sig": Hex.encode(sig),
         ]
         _ = await post("push/notify", body)
     }

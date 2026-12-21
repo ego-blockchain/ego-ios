@@ -9,7 +9,7 @@ public enum ActivityDirection: Equatable, Sendable {
 
 public extension HistoryItem {
     /// Where the network pays rewards from, as Ego Desktop names it.
-    static let nodePool = "egot1nodepool000000000000000000000000000000000"
+    static var nodePool: String { EgoNetwork.system("nodepool000000000000000000000000000000000") }
     /// What the network pays out, as Ego Desktop's ledger lists it.
     static let rewardTypes: Set<String> = ["reward", "coinbase", "fee_distribution", "post_reward", "uptime_reward", "storage_reward"]
 

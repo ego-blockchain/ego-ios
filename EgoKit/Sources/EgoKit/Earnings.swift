@@ -109,6 +109,6 @@ extension GatewayClient {
         struct Params: Encodable { let address: String; let ts: Int64; let pubkey: String; let sig: String }
         let address = key.address
         let sig = try key.sign(NodeEarningsRequest.signingBytes(address: address, ts: now))
-        return try await call("node.earnings", Params(address: address, ts: now, pubkey: Hex.encode(key.publicKey), sig: Hex.encode(sig)))
+        return try await call("node.earnings", Params(address: address, ts: now, pubkey: key.wireKey, sig: Hex.encode(sig)))
     }
 }

@@ -477,10 +477,10 @@ enum DemoFlow {
         switch current {
         case "receive": ReceiveView(address: "egot1yr99jpx3lq7s6m5kt0dz4n8c2w9vfh3g5qvqckfx")
         case "shield": ShieldSheet()
-        case "presale": PresaleView()
+        case "presale": BuyView()
         case "plans": NavigationStack { PlansPage(firstTime: true).navigationTitle("Storage") }.environmentObject(StorageStore())
         case "library": NavigationStack { LibraryView().navigationTitle("Storage") }.environmentObject(StorageStore())
-        case "presalecard": VStack { PresaleCard(); Spacer() }.padding(16).screenBackground()
+        case "presalecard": VStack { BuyCard(); Spacer() }.padding(16).screenBackground()
         case "restore": NavigationStack { ImportWalletView() }
         case "lock": LockView()
         case "scene": VStack { Spacer(); ConnectionScene(); Spacer() }.background(Brand.ink)

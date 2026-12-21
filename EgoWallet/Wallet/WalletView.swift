@@ -22,10 +22,12 @@ struct WalletView: View {
                     }
                     EarningsCard()
                     #if !APP_STORE
-                    PresaleCard()
+                    BuyCard()
                     #endif
                     EGUSDCard()
-                    ShieldedCard()
+                    if EgoNetwork.current == .testnet {
+                        ShieldedCard()
+                    }
                     OtherCoinsCard()
                     if let problem = model.problem {
                         ProblemBanner(text: problem)

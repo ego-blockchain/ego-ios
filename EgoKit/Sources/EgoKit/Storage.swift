@@ -10,9 +10,9 @@ import Crypto
 /// device in 256 KB blocks before they go anywhere.
 public enum EgoStorage {
     /// Where plans paid in EGOC went, before plans moved to EGUSD.
-    public static let poolAddress = "egot1storagefees000000000000000000000000000000"
+    public static var poolAddress: String { EgoNetwork.system("storagefees000000000000000000000000000000") }
     /// Where plans are paid now, in EGUSD.
-    public static let feeSink = "egot1feesink0000000000000000000000000000000"
+    public static var feeSink: String { EgoNetwork.system("feesink0000000000000000000000000000000") }
     /// An EGOC plan counts if it paid at least this share of the price at today's EGOC price.
     public static let egocPlanTolerance = 0.5
     public static let freeBytes: UInt64 = 5_000_000_000
@@ -503,7 +503,7 @@ extension GatewayClient {
 
     private func signed(_ domain: String, cid: String, key: EgoKey, now: Int64) throws -> Signed {
         let sig = try key.sign(StorageRequest.signingBytes(domain: domain, owner: key.address, cid: cid, ts: now))
-        return Signed(owner: key.address, pubkey: Hex.encode(key.publicKey), sig: Hex.encode(sig), ts: now, cid: cid)
+        return Signed(owner: key.address, pubkey: key.wireKey, sig: Hex.encode(sig), ts: now, cid: cid)
     }
 
     /// Hands one encrypted block to the gateway. Sending a block it already has is harmless.

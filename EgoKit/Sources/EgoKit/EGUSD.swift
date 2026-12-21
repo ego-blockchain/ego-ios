@@ -4,7 +4,7 @@ import Foundation
 /// One credit is one cent. Credits are minted by burning EGOC at the current
 /// EGOC price and can't be turned back into EGOC.
 public enum EGUSD {
-    public static let burnAddress = "egot1burncredits00000000000000000000000000000"
+    public static var burnAddress: String { EgoNetwork.system("burncredits00000000000000000000000000000") }
     public static let microUsdPerCredit: UInt64 = 10_000
     /// Validators refuse a mint whose stated price is further than this from theirs.
     public static let priceTolerancePercent: UInt64 = 25
