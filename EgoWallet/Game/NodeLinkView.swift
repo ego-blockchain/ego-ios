@@ -709,8 +709,8 @@ struct NodeLinkView: View {
                             .buttonStyle(PrimaryButtonStyle())
                     }
                 }
-            } else if paying, let balance = model.balance, balance < day.minBalanceUegoc {
-                line("Hold \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC at midnight UTC to get coins. Points count either way.", Brand.warning)
+            } else if paying, day.me?.history.first?.status == "low_balance" {
+                line("Coins need \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC in your wallet. They are paid on your next win once you have it.", Brand.warning)
             } else if earning && !paying {
                 line("Practice: points and coins are not open on \(net.name) yet.", Brand.warning)
             } else if level.id == 0 && taps == 0 {
@@ -1084,9 +1084,7 @@ struct NodeLinkView: View {
             case "cap_reached": note = "You reached today's coin limit. Points still count for the top list."
             case "pot_empty": note = "Today's coins are all given out. New coins at 00:00 UTC."
             default:
-                if coins != nil, let balance = model.balance, balance < day.minBalanceUegoc {
-                    note = "Hold \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC to receive coins. They wait for your next win."
-                }
+                note = nil
             }
             withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
                 result = GameResult(level: level.id, stars: r.stars, points: r.points, improved: r.improved, practice: false, me: r.me, coins: coins, coinNote: note)
