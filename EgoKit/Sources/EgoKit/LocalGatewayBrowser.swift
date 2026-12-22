@@ -59,6 +59,9 @@ public final class LocalGatewayBrowser: @unchecked Sendable {
                   pin.count == 64, pin.allSatisfy(\.isHexDigit)
             else { continue }
             let node = txt["node"] ?? ""
+            // A desktop built for the other network can advertise under this name too, as the
+            // mainnet rehearsal builds do: it would refuse this wallet's addresses, so skip it.
+            guard Self.sameNetwork(node) else { continue }
             seen.insert(name)
             if let known = resolved[name], known.certSha256 == pin, known.node == node { continue }
             if pending[name] != nil { continue }
@@ -72,6 +75,13 @@ public final class LocalGatewayBrowser: @unchecked Sendable {
             pending[name] = nil
         }
         publish()
+    }
+
+    /// Whether a gateway whose node has this address serves the network the wallet is on.
+    /// A gateway that doesn't name its node is kept, as older Ego Desktops don't.
+    public static func sameNetwork(_ node: String, on chain: EgoChain = EgoNetwork.current) -> Bool {
+        let other: EgoChain = chain == .mainnet ? .testnet : .mainnet
+        return node.isEmpty || (node.hasPrefix(chain.prefix) && !node.hasPrefix(other.prefix))
     }
 
     private func resolve(name: String, endpoint: NWEndpoint, pin: String, node: String) {
