@@ -23,8 +23,8 @@ let package = Package(
         // ego-blockchain-, and published there as a pre-release.
         .binaryTarget(
             name: "EgoWalletCore",
-            url: "https://github.com/ego-blockchain/ego-blockchain-/releases/download/wallet-core-0.6.0/EgoWalletCore-0.8.0.xcframework.zip",
-            checksum: "af6ad540a1397681325879460dd4a521f391a267a616fbbce67557a14ac5b4df"
+            url: "https://github.com/ego-blockchain/ego-blockchain-/releases/download/wallet-core-0.7.0/EgoWalletCore-0.9.0.xcframework.zip",
+            checksum: "0049bf39910c4ed74d51678f9ec73ff80877d7dc6f37d14aaea16e022f82277a"
         ),
         .testTarget(name: "EgoKitTests", dependencies: ["EgoKit"]),
     ]

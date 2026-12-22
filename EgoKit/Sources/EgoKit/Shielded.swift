@@ -151,6 +151,8 @@ public enum Shielded {
 
     static func call(_ kind: String, seed: [UInt8], request: [String: Any]) throws -> Any {
         #if canImport(EgoWalletCore)
+        var request = request
+        request["network"] = EgoNetwork.current.rawValue
         let body = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
         let json: String = seed.withUnsafeBufferPointer { buffer in
             kind.withCString { k in

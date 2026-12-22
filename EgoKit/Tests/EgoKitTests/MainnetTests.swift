@@ -93,6 +93,16 @@ final class MainnetTests: XCTestCase {
         XCTAssertNotNil(Buy.problem(with: forged, for: purchase, sale: sale.address))
     }
 
+    func testShieldedNotesAndThePoolFollowTheChain() throws {
+        let test = try Shielded.planDeposit(seed: Self.seven, amount: 1_000_000, notes: [])
+        XCTAssertEqual(Shielded.poolAddress, "egot1shieldedpool000000000000000000000000000")
+        EgoNetwork.current = .mainnet
+        let main = try Shielded.planDeposit(seed: Self.seven, amount: 1_000_000, notes: [])
+        XCTAssertEqual(Shielded.poolAddress, "ego1shieldedpool000000000000000000000000000")
+        XCTAssertEqual(main.notes.count, 1)
+        XCTAssertNotEqual(test.notes[0].memo, main.notes[0].memo, "the same words never make the same note on both chains")
+    }
+
     func testAClaimIsAZeroFeeV3TransactionToTheSaleWallet() throws {
         let sale = try Sale()
         let key = try EgoKey(seed: Self.seven)

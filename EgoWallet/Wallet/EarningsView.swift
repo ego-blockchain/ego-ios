@@ -187,7 +187,7 @@ struct EarningsView: View {
             if let compute = node.compute, compute.last24hUegoc > 0 {
                 StatusRow(label: "Compute earned (24h)", value: "\(Egoc.format(Double(compute.last24hUegoc), digits: 4)) EGOC", color: .purple)
             }
-            StatusRow(label: "DRS score (testnet)",
+            StatusRow(label: "DRS score (\(EgoNetwork.current.name.lowercased()))",
                       value: String(format: "%.2f", node.drsScore),
                       color: node.drsScore > 0 ? Brand.mint : Brand.muted)
             StatusRow(label: "Validator", value: node.isValidator ? "Yes" : "No", color: Brand.text)
