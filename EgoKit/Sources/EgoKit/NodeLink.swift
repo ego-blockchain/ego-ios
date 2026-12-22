@@ -28,11 +28,14 @@ public enum NodeLink {
     public struct Payout: Codable, Equatable, Sendable, Identifiable {
         public let day: Int
         public let level: Int?
+        /// "nodelink" or "hop"; missing from older servers, which only had Node Link.
+        public var game: String? = nil
         public let points: Int
         public let uegoc: UInt64
         public let status: String
         public let hash: String?
-        public var id: String { "\(day)-\(level ?? -1)-\(points)-\(uegoc)-\(hash ?? status)" }
+        public var id: String { "\(day)-\(game ?? "")-\(level ?? -1)-\(points)-\(uegoc)-\(hash ?? status)" }
+        public var isHop: Bool { game == "hop" }
     }
 
     public struct Granted: Codable, Equatable, Sendable {
@@ -215,6 +218,33 @@ public enum NodeLink {
     public static func solve(net: EgoChain, address: String, day: Int, level: Int, moves: [Int], session: URLSession = .shared) async throws -> Solve {
         let body: [String: Any] = ["net": net.rawValue, "address": address, "day": day, "level": level, "moves": moves]
         return try decode(try await request("POST", "/game/solve", body: body, session: session))
+    }
+
+    /// A Block Hop run the server will pay for: its seed comes from the server.
+    public struct HopRun: Codable, Equatable, Sendable {
+        public let run: String
+        public let seed: String
+
+        public var seedValue: UInt64? { UInt64(seed) }
+    }
+
+    public struct HopResult: Codable, Equatable, Sendable {
+        public let metres: Int
+        public let points: Int
+        public let payout: Granted?
+        public let coins: String?
+        public let me: Me
+    }
+
+    public static func hopStart(net: EgoChain, address: String, session: URLSession = .shared) async throws -> HopRun {
+        let body: [String: Any] = ["net": net.rawValue, "address": address]
+        return try decode(try await request("POST", "/game/hop/start", body: body, session: session))
+    }
+
+    /// Sends a finished run: the server replays it from the seed and the finger's targets and pays for its height.
+    public static func hopFinish(net: EgoChain, address: String, run: String, inputs: [[Int]], session: URLSession = .shared) async throws -> HopResult {
+        let body: [String: Any] = ["net": net.rawValue, "address": address, "run": run, "inputs": inputs]
+        return try decode(try await request("POST", "/game/hop/finish", body: body, session: session))
     }
 
     public static func top(net: EgoChain, session: URLSession = .shared) async throws -> Top {

@@ -885,9 +885,9 @@ struct NodeLinkView: View {
             }
             ForEach(history) { h in
                 HStack {
-                    Text(h.level.map { "Level \($0 + 1) · \(dayLabel(h.day))" } ?? dayLabel(h.day)).font(.footnote).foregroundStyle(NL.soft)
+                    Text(h.isHop ? "Block Hop · \(dayLabel(h.day))" : h.level.map { "Level \($0 + 1) · \(dayLabel(h.day))" } ?? dayLabel(h.day)).font(.footnote).foregroundStyle(NL.soft)
                     Spacer()
-                    Text("\(h.points.formatted()) pts").font(.footnote.monospacedDigit()).foregroundStyle(NL.dim)
+                    Text(h.isHop ? "\(h.points.formatted()) m" : "\(h.points.formatted()) pts").font(.footnote.monospacedDigit()).foregroundStyle(NL.dim)
                     Spacer()
                     payoutLabel(h, day)
                 }

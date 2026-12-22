@@ -79,34 +79,82 @@ struct GameTabsButton: View {
 final class HopEngine: NSObject, ObservableObject {
     enum Phase {
         case ready
+        case starting
         case playing
         case paused
         case over
     }
 
+    /// What a finished run earned.
+    enum Coins: Equatable {
+        /// Played without a run from the game server, so it pays nothing.
+        case practice
+        case sending
+        case counted(metres: Int, uegoc: UInt64?, note: String?)
+        case failed(String)
+    }
+
     @Published private(set) var game = BlockHop(seed: 1)
     @Published private(set) var phase: Phase = .ready
-    private(set) var targetX: Double?
-    /// Where the finger and the ball were when the finger came down: the ball moves by
-    /// as much as the finger does, so a tap doesn't throw it across the screen.
+    /// The bottom of the view in world units. It only moves up.
+    @Published private(set) var camera: Double = 0
+    @Published private(set) var coins: Coins?
+    /// Why this run is practice, when the game server didn't give it a seed.
+    @Published private(set) var practiceNote: String?
+    @Published private(set) var me: NodeLink.Me?
+    private var run: NodeLink.HopRun?
+    private var net = EgoNetwork.current
+    private var address = ""
+    private var inputs = HopInputs()
+    private var target: Int?
+    /// Where the finger and the ball were when the finger came down: the ball moves with
+    /// the finger, so a tap doesn't throw it across the screen.
     private var anchor: (finger: Double, ball: Double)?
     var viewHeight: Double = 700
     var onOver: (BlockHop) -> Void = { _ in }
+    var onPaid: () -> Void = {}
     private var link: CADisplayLink?
     private var last: CFTimeInterval = 0
+    private var pending: Double = 0
     private let bump = UIImpactFeedbackGenerator(style: .light)
 
-    func play() {
-        game = BlockHop(seed: UInt64.random(in: 1...UInt64.max))
+    var earning: Bool { run != nil }
+
+    /// Starts a run. When `earning`, the game server gives it a seed so it can pay for it.
+    func play(earning: Bool, address: String) async {
+        guard phase != .starting else { return }
+        if phase == .paused { finishRun() }
+        phase = .starting
+        coins = nil
+        practiceNote = nil
+        run = nil
+        net = EgoNetwork.current
+        self.address = address
+        var seed = UInt64.random(in: 1...UInt64.max)
+        if earning && !address.isEmpty {
+            do {
+                let r = try await NodeLink.hopStart(net: net, address: address)
+                if let s = r.seedValue {
+                    seed = s
+                    run = r
+                }
+            } catch {
+                let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                practiceNote = why == "Not found" ? "the game server doesn't run Block Hop yet." : why
+            }
+        }
+        game = BlockHop(seed: seed)
+        inputs = HopInputs()
+        camera = 0
         steer(nil)
         phase = .playing
-        run()
+        start()
     }
 
     func steer(_ finger: Double?) {
         guard let finger else {
             anchor = nil
-            targetX = nil
+            target = nil
             return
         }
         // The ball moves a bit further than the finger, so the board can be crossed without being twitchy.
@@ -117,7 +165,7 @@ final class HopEngine: NSObject, ObservableObject {
         // Past an edge, the anchor follows the finger, so coming back moves the ball at once.
         if edge != wanted { a.ball = edge - (finger - a.finger) * gain }
         anchor = a
-        targetX = edge
+        target = Int(edge.rounded())
     }
 
     func pause() {
@@ -130,12 +178,13 @@ final class HopEngine: NSObject, ObservableObject {
     func resume() {
         guard phase == .paused else { return }
         phase = .playing
-        run()
+        start()
     }
 
-    private func run() {
+    private func start() {
         stop()
         last = 0
+        pending = 0
         bump.prepare()
         let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -152,21 +201,61 @@ final class HopEngine: NSObject, ObservableObject {
         let now = link.targetTimestamp
         defer { last = now }
         guard last > 0, phase == .playing else { return }
-        for event in game.step(dt: now - last, targetX: targetX, viewHeight: viewHeight) {
-            switch event {
-            case .bounce:
-                bump.impactOccurred(intensity: 0.55)
-            case .crumble:
-                Haptics.firm()
-            case .star:
-                Haptics.success()
-            case .shieldHit:
-                Haptics.firm()
-            case .died:
-                Haptics.warning()
-                phase = .over
-                stop()
-                onOver(game)
+        // The game runs in fixed ticks, so the server can replay it exactly.
+        pending += min(0.25, now - last)
+        var next = game
+        var died = false
+        while pending >= BlockHop.dt && !died {
+            pending -= BlockHop.dt
+            inputs.add(target)
+            for event in next.tick(target: target) {
+                switch event {
+                case .bounce: bump.impactOccurred(intensity: 0.55)
+                case .crumble, .shieldHit: Haptics.firm()
+                case .star: Haptics.success()
+                case .died: died = true
+                }
+            }
+        }
+        camera = max(camera, next.y - viewHeight * 0.42)
+        game = next
+        if died {
+            Haptics.warning()
+            phase = .over
+            stop()
+            onOver(game)
+            finishRun()
+        }
+    }
+
+    /// Sends the run to the game server, which replays it and pays for its height.
+    private func finishRun() {
+        guard let run else {
+            coins = .practice
+            return
+        }
+        self.run = nil
+        let runs = inputs.runs
+        let (net, address) = (net, address)
+        coins = .sending
+        Task {
+            do {
+                let r = try await NodeLink.hopFinish(net: net, address: address, run: run.run, inputs: runs)
+                me = r.me
+                var note: String?
+                switch r.coins {
+                case "cap_reached": note = "You reached today's coin limit."
+                case "pot_empty": note = "Today's coins are all given out. New coins at 00:00 UTC."
+                case "too_small": note = "Climb higher to earn coins: 10 m or more."
+                default: note = nil
+                }
+                coins = .counted(metres: r.metres, uegoc: r.payout?.uegoc, note: note)
+                if r.payout != nil {
+                    Haptics.success()
+                    onPaid()
+                }
+            } catch {
+                coins = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
         }
     }
@@ -177,6 +266,12 @@ struct BlockHopView: View {
     @Binding var games: GameKind
     @StateObject private var engine = HopEngine()
     @AppStorage("blockhop.best") private var bestMetres = 0
+    @EnvironmentObject private var model: AppModel
+    #if APP_STORE
+    private let earning = false
+    #else
+    private let earning = true
+    #endif
     @State private var newBest = false
     @State private var zoneShown: HopZone?
     @Environment(\.scenePhase) private var scenePhase
@@ -209,6 +304,7 @@ struct BlockHopView: View {
                 newBest = game.metres > bestMetres
                 if newBest { bestMetres = game.metres }
             }
+            engine.onPaid = { Task { await model.refresh() } }
         }
         .onDisappear { engine.pause() }
         .onChange(of: HopZone.at(metres: engine.game.metres)) { old, zone in
@@ -229,7 +325,7 @@ struct BlockHopView: View {
         GeometryReader { geo in
             let scale = geo.size.width / BlockHop.width
             ZStack {
-                HopCanvas(game: engine.game)
+                HopCanvas(game: engine.game, camera: engine.camera)
                 SteerPad(active: engine.phase == .playing) { x in
                     engine.steer(x.map { Double($0 / scale) })
                 }
@@ -250,6 +346,7 @@ struct BlockHopView: View {
                 }
                 switch engine.phase {
                 case .ready: startCard
+                case .starting: card { ProgressView().tint(NL.lime); Text("Starting…").foregroundStyle(NL.soft) }
                 case .paused: pausedCard
                 case .over: overCard
                 case .playing: EmptyView()
@@ -285,6 +382,14 @@ struct BlockHopView: View {
                     }
                     .accessibilityLabel("Pause")
                 }
+                if earning && engine.phase == .playing && !engine.earning {
+                    Text("Practice")
+                        .font(.system(.caption, design: .rounded, weight: .heavy))
+                        .foregroundStyle(NL.dim)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .overlay(Capsule().stroke(NL.line))
+                }
                 Label("\(bestMetres) m", systemImage: "crown.fill")
                     .font(.system(.footnote, design: .rounded, weight: .bold))
                     .foregroundStyle(NL.gold)
@@ -319,6 +424,9 @@ struct BlockHopView: View {
                 rule("exclamationmark.triangle.fill", Brand.coral, "Spikes and spiked bars smash the ball.")
                 rule("square.dashed", NL.gold, "Gold blocks give one bounce, then break.")
                 rule("star.fill", NL.gold, "Catch a star: for 6 seconds spikes and bars can't hurt the ball, and bars it hits break.")
+                if earning {
+                    rule("bitcoinsign.circle.fill", NL.lime, "Every metre is a point, and 100 points = 1 EGOC, sent to your wallet when the run ends. Same daily pot as Node Link.")
+                }
             }
             playButton("Play")
         }
@@ -340,7 +448,7 @@ struct BlockHopView: View {
             .buttonStyle(PrimaryButtonStyle())
             Button("Start over") {
                 Haptics.tap()
-                engine.play()
+                Task { await engine.play(earning: earning, address: model.address) }
             }
             .font(.system(.subheadline, design: .rounded, weight: .bold))
             .foregroundStyle(NL.soft)
@@ -365,7 +473,41 @@ struct BlockHopView: View {
                     .font(.subheadline)
                     .foregroundStyle(NL.soft)
             }
+            coinsLine
             playButton("Play again")
+        }
+    }
+
+    @ViewBuilder private var coinsLine: some View {
+        switch engine.coins {
+        case .sending:
+            HStack(spacing: 8) {
+                ProgressView().tint(NL.lime)
+                Text("Checking the run…").font(.subheadline).foregroundStyle(NL.soft)
+            }
+        case .counted(_, let uegoc?, _):
+            Label("+\(Egoc.format(Double(uegoc), digits: 2)) EGOC to your wallet", systemImage: "bitcoinsign.circle.fill")
+                .font(.system(.headline, design: .rounded, weight: .heavy))
+                .foregroundStyle(NL.lime)
+        case .counted(_, nil, let note):
+            Text(note ?? "This run earned no coins.")
+                .font(.footnote)
+                .foregroundStyle(NL.soft)
+                .multilineTextAlignment(.center)
+        case .failed(let why):
+            Text("The game server didn't take the run: \(why)")
+                .font(.footnote)
+                .foregroundStyle(Brand.warning)
+                .multilineTextAlignment(.center)
+        case .practice:
+            if earning {
+                Text(engine.practiceNote.map { "Practice run, no coins: \($0)" } ?? "Practice run, no coins.")
+                    .font(.footnote)
+                    .foregroundStyle(NL.dim)
+                    .multilineTextAlignment(.center)
+            }
+        case nil:
+            EmptyView()
         }
     }
 
@@ -381,7 +523,7 @@ struct BlockHopView: View {
         Button {
             Haptics.tap()
             newBest = false
-            engine.play()
+            Task { await engine.play(earning: earning, address: model.address) }
         } label: {
             Text(title).frame(maxWidth: .infinity)
         }
@@ -415,11 +557,12 @@ struct BlockHopView: View {
 /// Draws the climb: height marks, the red line, bars, blocks and the ball.
 private struct HopCanvas: View {
     let game: BlockHop
+    let camera: Double
 
     var body: some View {
         Canvas { ctx, size in
             let s = size.width / BlockHop.width
-            let cam = game.camera
+            let cam = camera
             func px(_ x: Double) -> CGFloat { CGFloat(x) * s }
             func py(_ y: Double) -> CGFloat { size.height - CGFloat(y - cam) * s }
 
@@ -460,7 +603,7 @@ private struct HopCanvas: View {
                 let y = py(bar.y)
                 guard y > -20, y < size.height + 20 else { continue }
                 var ctx = ctx
-                if let f = bar.fading { ctx.opacity = max(0, 1 - (game.time - f) / BlockHop.fadeTime) }
+                if let f = bar.fading { ctx.opacity = max(0, 1 - Double(game.ticks - f) / Double(BlockHop.fadeTicks)) }
                 let h = CGFloat(BlockHop.barHeight) * s
                 let rect = CGRect(x: px(bar.x0), y: y - h / 2, width: px(bar.x1) - px(bar.x0), height: h)
                 ctx.fill(Path(roundedRect: rect, cornerRadius: h / 2), with: .color(Brand.coral))
@@ -487,7 +630,7 @@ private struct HopCanvas: View {
                 var ctx = ctx
                 var inset: CGFloat = 0
                 if let f = b.fading {
-                    let t: Double = min(1, (game.time - f) / BlockHop.fadeTime)
+                    let t: Double = min(1, Double(game.ticks - f) / Double(BlockHop.fadeTicks))
                     ctx.opacity = max(0, 1 - t)
                     inset = CGFloat(t * b.w * 0.2) * s
                     top += CGFloat(t * t * 18) * s
@@ -523,7 +666,7 @@ private struct HopCanvas: View {
                          with: .radialGradient(Gradient(colors: [NL.gold.opacity(on ? 0.4 : 0.15), .clear]), center: c, startRadius: r, endRadius: ring * 1.4))
                 var arc = Path()
                 arc.addArc(center: c, radius: ring, startAngle: .degrees(-90),
-                           endAngle: .degrees(-90 + 360 * left / BlockHop.shieldTime), clockwise: false)
+                           endAngle: .degrees(-90 + 360 * left * Double(BlockHop.tickRate) / Double(BlockHop.shieldTicks)), clockwise: false)
                 ctx.stroke(arc, with: .color(NL.gold.opacity(on ? 1 : 0.35)), style: StrokeStyle(lineWidth: 3 * s, lineCap: .round))
             }
             ctx.fill(Path(ellipseIn: CGRect(x: c.x - r * 1.9, y: c.y - r * 1.9, width: r * 3.8, height: r * 3.8)),

@@ -2,12 +2,29 @@ import XCTest
 @testable import EgoKit
 
 final class BlockHopTests: XCTestCase {
-    private let view = 700.0
-
     private func world(_ seed: UInt64, to top: Double = 20_000) -> BlockHop {
         var g = BlockHop(seed: seed)
         g.generate(upTo: top)
         return g
+    }
+
+    /// Steers for the lowest safe block above the one the ball last bounced on, in whole units.
+    static func bot(_ g: BlockHop) -> Int? {
+        let next = g.blocks.filter { $0.fading == nil && $0.y > g.landed - BlockHop.ballRadius + 1 && $0.spikes == nil }
+            .min { $0.y < $1.y }
+        return next.map { Int($0.x.rounded()) }
+    }
+
+    /// Plays with the bot until the ball dies or `limit` ticks pass, recording the inputs.
+    static func botRun(seed: UInt64, limit: Int = 120 * 90) -> (BlockHop, HopInputs) {
+        var g = BlockHop(seed: seed)
+        var inputs = HopInputs()
+        while g.alive && g.ticks < limit {
+            let t = bot(g)
+            inputs.add(t)
+            g.tick(target: t)
+        }
+        return (g, inputs)
     }
 
     func testTheSameSeedBuildsTheSameClimb() {
@@ -70,69 +87,6 @@ final class BlockHopTests: XCTestCase {
         XCTAssertGreaterThan(bars, 0)
     }
 
-    func testTheBallBouncesOnTheFirstBlock() {
-        var g = BlockHop(seed: 1)
-        var bounces = 0
-        for _ in 0..<120 {
-            bounces += g.step(dt: 1.0 / 60, targetX: nil, viewHeight: view).filter { $0 == .bounce }.count
-        }
-        XCTAssertTrue(g.alive)
-        XCTAssertGreaterThan(bounces, 0)
-    }
-
-    func testStandingStillLetsTheRedLineTakeTheBall() {
-        var g = BlockHop(seed: 1)
-        var died: BlockHop.Death?
-        for _ in 0..<(60 * 20) {
-            for case .died(let why) in g.step(dt: 1.0 / 60, targetX: BlockHop.width / 2, viewHeight: view) { died = why }
-            if !g.alive { break }
-        }
-        XCTAssertFalse(g.alive)
-        XCTAssertNotNil(died)
-    }
-
-    func testTheScoreCountsOnlyBlocksLandedOn() {
-        var g = BlockHop(seed: 1)
-        // Up to the top of the first bounce, off to the side where nothing is above.
-        for _ in 0..<20 { g.step(dt: 1.0 / 60, targetX: nil, viewHeight: view) }
-        XCTAssertGreaterThan(g.best, 40 + BlockHop.ballRadius + 100)
-        XCTAssertEqual(g.metres, 0)
-    }
-
-    /// Steers for the lowest block above the one the ball last bounced on.
-    private func climb(_ g: inout BlockHop, frames: Int, check: (BlockHop) -> Void) {
-        for _ in 0..<frames {
-            let next = g.blocks.filter { $0.fading == nil && $0.y > g.landed - BlockHop.ballRadius + 1 && $0.spikes == nil }
-                .min { $0.y < $1.y }
-            g.step(dt: 1.0 / 60, targetX: next?.x, viewHeight: view)
-            if !g.alive { return }
-            check(g)
-        }
-    }
-
-    func testBlocksBelowTheBallFadeOnceItClimbs() {
-        var g = BlockHop(seed: 3)
-        var sawFading = false
-        climb(&g, frames: 60 * 8) { g in
-            let standing = g.landed - BlockHop.ballRadius
-            for b in g.blocks where b.y < standing - 1 {
-                XCTAssertNotNil(b.fading, "a block below the ball still holds")
-                sawFading = true
-            }
-        }
-        XCTAssertGreaterThan(g.metres, 0)
-        XCTAssertTrue(sawFading)
-    }
-
-    func testFadedBlocksAreGoneSoonAfter() {
-        var g = BlockHop(seed: 3)
-        climb(&g, frames: 60 * 8) { g in
-            for b in g.blocks {
-                if let f = b.fading { XCTAssertLessThanOrEqual(g.time - f, BlockHop.fadeTime + 1.0 / 30) }
-            }
-        }
-    }
-
     func testStarsTurnUpOnTheWay() {
         for seed in 1...10 as ClosedRange<UInt64> {
             let g = world(seed)
@@ -140,6 +94,51 @@ final class BlockHopTests: XCTestCase {
             let ys = g.stars.map(\.y).sorted()
             for (a, b) in zip(ys, ys.dropFirst()) { XCTAssertGreaterThan(b - a, 600) }
         }
+    }
+
+    func testTheBallBouncesOnTheFirstBlock() {
+        var g = BlockHop(seed: 1)
+        var bounces = 0
+        for _ in 0..<240 { bounces += g.tick(target: nil).filter { $0 == .bounce }.count }
+        XCTAssertTrue(g.alive)
+        XCTAssertGreaterThan(bounces, 0)
+    }
+
+    func testStandingStillLetsTheRedLineTakeTheBall() {
+        var g = BlockHop(seed: 1)
+        for _ in 0..<(120 * 30) where g.alive { g.tick(target: 0) }
+        XCTAssertFalse(g.alive)
+    }
+
+    func testTheScoreCountsOnlyBlocksLandedOn() {
+        var g = BlockHop(seed: 1)
+        for _ in 0..<40 { g.tick(target: 0) }
+        XCTAssertGreaterThan(g.best, 40 + BlockHop.ballRadius + 100)
+        XCTAssertEqual(g.metres, 0)
+    }
+
+    func testTheBotClimbsAndOldBlocksFade() {
+        var g = BlockHop(seed: 3)
+        var sawFading = false
+        for _ in 0..<(120 * 10) where g.alive {
+            g.tick(target: Self.bot(g))
+            for b in g.blocks where b.y < g.landed - BlockHop.ballRadius - 1 {
+                XCTAssertNotNil(b.fading, "a block below the ball still holds")
+                XCTAssertLessThanOrEqual(g.ticks - b.fading!, BlockHop.fadeTicks + 1)
+                sawFading = true
+            }
+        }
+        XCTAssertGreaterThan(g.metres, 0)
+        XCTAssertTrue(sawFading)
+    }
+
+    func testFallingFarBelowTheLastBlockEndsTheRun() {
+        var g = BlockHop(seed: 3)
+        for _ in 0..<(120 * 4) where g.alive { g.tick(target: Self.bot(g)) }
+        g.blocks = []
+        g.stars = []
+        for _ in 0..<120 where g.alive { g.tick(target: nil) }
+        XCTAssertEqual(g.death, .fell)
     }
 
     /// The ball dropping onto a block that is spiked all along, with nothing else around.
@@ -151,9 +150,9 @@ final class BlockHopTests: XCTestCase {
         g.x = 180
         g.y = 160
         g.vy = 0
-        if shielded { g.shield(for: BlockHop.shieldTime) }
+        if shielded { g.shield(forTicks: BlockHop.shieldTicks) }
         var events: [BlockHop.Event] = []
-        for _ in 0..<30 { events += g.step(dt: 1.0 / 60, targetX: nil, viewHeight: view) }
+        for _ in 0..<60 { events += g.tick(target: nil) }
         return (g, events)
     }
 
@@ -178,9 +177,9 @@ final class BlockHopTests: XCTestCase {
         g.x = 180
         g.y = 160
         g.vy = 0
-        if shielded { g.shield(for: BlockHop.shieldTime) }
+        if shielded { g.shield(forTicks: BlockHop.shieldTicks) }
         var events: [BlockHop.Event] = []
-        for _ in 0..<12 { events += g.step(dt: 1.0 / 60, targetX: nil, viewHeight: view) }
+        for _ in 0..<24 { events += g.tick(target: nil) }
         return (g, events)
     }
 
@@ -198,7 +197,7 @@ final class BlockHopTests: XCTestCase {
         var g = BlockHop(seed: 1)
         g.stars = [BlockHop.Star(id: 902, x: g.x, y: g.y + 40)]
         var events: [BlockHop.Event] = []
-        for _ in 0..<10 { events += g.step(dt: 1.0 / 60, targetX: nil, viewHeight: view) }
+        for _ in 0..<20 { events += g.tick(target: nil) }
         XCTAssertTrue(events.contains(.star))
         XCTAssertTrue(g.shielded)
         XCTAssertTrue(g.stars.isEmpty)
@@ -206,14 +205,50 @@ final class BlockHopTests: XCTestCase {
 
     func testTheShieldRunsOut() {
         var g = BlockHop(seed: 1)
-        g.shield(for: 1)
+        g.shield(forTicks: 120)
         XCTAssertTrue(g.shielded)
-        for _ in 0..<70 { g.step(dt: 1.0 / 60, targetX: BlockHop.width / 2, viewHeight: view) }
+        for _ in 0..<121 { g.tick(target: 180) }
         XCTAssertFalse(g.shielded)
     }
 
     func testTheRedLineRisesFasterHigherUp() {
         XCTAssertLessThan(BlockHop.riseSpeed(at: 0), BlockHop.riseSpeed(at: 3_000))
         XCTAssertEqual(BlockHop.riseSpeed(at: 1_000_000), 170)
+    }
+
+    func testInputsAreKeptAsRuns() {
+        var inputs = HopInputs()
+        for t in [nil, nil, 10, 10, 10, nil, 360] as [Int?] { inputs.add(t) }
+        XCTAssertEqual(inputs.runs, [[-1, 2], [10, 3], [-1, 1], [360, 1]])
+        XCTAssertEqual(inputs.ticks, 7)
+    }
+
+    func testAReplayOfTheInputsGivesTheSameRun() {
+        let (played, inputs) = Self.botRun(seed: 99)
+        let again = HopInputs.replay(seed: 99, runs: inputs.runs)
+        XCTAssertEqual(again.metres, played.metres)
+        XCTAssertEqual(again.ticks, played.ticks)
+        XCTAssertEqual(again.death, played.death)
+        XCTAssertEqual(again.x, played.x)
+        XCTAssertEqual(again.y, played.y)
+    }
+
+    /// The same run as `blockhop.test.js` on the game server: the two must agree to the last bit.
+    func testTheSharedVectorMatchesTheGameServer() {
+        let (g, inputs) = Self.botRun(seed: 0x00C0_FFEE_1234_5678)
+        XCTAssertEqual(g.ticks, 2345)
+        XCTAssertEqual(g.metres, 110)
+        XCTAssertEqual(g.death, .bar)
+        XCTAssertEqual(g.x, 268.64132963455387)
+        XCTAssertEqual(g.y, 3564.884980050212)
+        XCTAssertEqual(g.landed, 3377.926646716879)
+        XCTAssertEqual(g.floor, 3012.3730049296696)
+        XCTAssertEqual(inputs.runs.count, 135)
+    }
+
+    func testSplitMix64MatchesThePublishedOutputs() {
+        var r = SplitMix64(seed: 0)
+        XCTAssertEqual(r.next(), 0xE220_A839_7B1D_CDAF)
+        XCTAssertEqual(r.next(), 0x6E78_9E6A_A1B9_65F4)
     }
 }
