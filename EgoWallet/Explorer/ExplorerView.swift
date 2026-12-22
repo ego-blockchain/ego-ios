@@ -1,7 +1,7 @@
 import EgoKit
 import SwiftUI
 import UIKit
-import WebKit
+@preconcurrency import WebKit
 
 enum EoProblem: LocalizedError {
     case offline

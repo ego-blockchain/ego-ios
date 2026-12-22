@@ -1,7 +1,7 @@
 import EgoKit
 import Foundation
 import UIKit
-import WebKit
+@preconcurrency import WebKit
 
 struct EoBridgeProblem: LocalizedError {
     let text: String
