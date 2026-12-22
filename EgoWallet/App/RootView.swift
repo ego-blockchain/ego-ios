@@ -106,6 +106,8 @@ struct MainTabs: View {
         return .wallet
     }
     @State private var keyboardUp = false
+    /// The Game tab hides the tab bar so the board gets the screen; its button brings the bar back.
+    @State private var barInGame = false
     /// Pages open over the tabs, such as Earnings, Chat profile and market offers.
     @State private var path = NavigationPath()
     /// The section the pager last came to rest on.
@@ -125,7 +127,7 @@ struct MainTabs: View {
         case .storage: StorageView()
         case .explorer: ExplorerView()
         case .chat: MessengerView()
-        case .game: NodeLinkView(inTab: true)
+        case .game: NodeLinkView(inTab: true, tabsShown: $barInGame)
         case .settings: SettingsView()
         }
     }
@@ -151,7 +153,7 @@ struct MainTabs: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // Out of the way while typing, so the keyboard sits right under the message box.
-                if !keyboardUp {
+                if !keyboardUp && (shown != .game || barInGame) {
                     EgoTabBar(selection: tab)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -189,6 +191,7 @@ struct MainTabs: View {
             // changes, as when the keyboard opens and the tab bar hides, and that must not close the keyboard.
             guard let now, now != settled else { return }
             settled = now
+            if now != .game { barInGame = false }
             Haptics.tap()
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }

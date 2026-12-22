@@ -271,6 +271,8 @@ private struct Progress: Codable {
 struct NodeLinkView: View {
     /// Shown as a main tab: draws its own title, with the trophy button beside it.
     var inTab = false
+    /// Whether the tab bar is showing over the game, when it's a tab.
+    var tabsShown: Binding<Bool>? = nil
     @EnvironmentObject private var model: AppModel
     @State private var day: NodeLink.Day?
     @State private var top: [NodeLink.Ranked] = []
@@ -330,6 +332,17 @@ struct NodeLinkView: View {
         i == 0 || stars(of: i - 1) > 0
     }
 
+    private func tabsButton(_ shown: Binding<Bool>) -> some View {
+        Button {
+            Haptics.tap()
+            withAnimation(.easeOut(duration: 0.25)) { shown.wrappedValue.toggle() }
+        } label: {
+            Image(systemName: shown.wrappedValue ? "dock.arrow.down.rectangle" : "dock.arrow.up.rectangle")
+                .foregroundStyle(NL.lime)
+        }
+        .accessibilityLabel(shown.wrappedValue ? "Hide the tabs" : "Show the tabs")
+    }
+
     private var trophyButton: some View {
         Button {
             Haptics.tap()
@@ -344,7 +357,10 @@ struct NodeLinkView: View {
         VStack(alignment: .leading, spacing: 8) {
             if inTab {
                 PageTitle(title: "Node Link") {
-                    if paying { trophyButton }
+                    HStack(spacing: 18) {
+                        if paying { trophyButton }
+                        if let tabsShown { tabsButton(tabsShown) }
+                    }
                 }
                 .padding(.horizontal, 8)
             }
