@@ -12,7 +12,7 @@ public struct BlockHop: Sendable {
     public static let gravity: Double = 1_900
     /// Speed after a bounce: the ball rises about 232 above the block.
     public static let bounceSpeed: Double = 940
-    public static let maxSpeedX: Double = 430
+    public static let maxSpeedX: Double = 340
     public static let blockHeight: Double = 12
     public static let barHeight: Double = 6
     /// The red line waits this long before it starts to rise.
@@ -21,6 +21,8 @@ public struct BlockHop: Sendable {
     public static let maxLag: Double = 620
     /// A world unit per this many is a metre on the score.
     public static let unitsPerMetre: Double = 30
+    /// How long a block below the ball takes to fade away.
+    public static let fadeTime: Double = 0.45
 
     public enum Kind: Equatable, Sendable {
         case plain
@@ -41,6 +43,8 @@ public struct BlockHop: Sendable {
         public var vx: Double
         /// The spiked part, measured from the block's left edge.
         public let spikes: ClosedRange<Double>?
+        /// When the block started to fade, once the ball has climbed past it. A fading block holds nothing.
+        public var fading: Double? = nil
 
         public var left: Double { x - w / 2 }
         public var right: Double { x + w / 2 }
@@ -53,6 +57,7 @@ public struct BlockHop: Sendable {
         public let x1: Double
         /// Centre line.
         public let y: Double
+        public var fading: Double? = nil
     }
 
     public enum Death: Equatable, Sendable {
@@ -139,8 +144,8 @@ public struct BlockHop: Sendable {
         floor = max(floor, best - Self.maxLag)
         camera = max(camera, y - viewHeight * 0.42)
         let bottom = max(floor, camera)
-        blocks.removeAll { $0.y < bottom - 20 }
-        bars.removeAll { $0.y < bottom - 20 }
+        blocks.removeAll { $0.y < bottom - 20 || $0.fading.map { time - $0 > Self.fadeTime } == true }
+        bars.removeAll { $0.y < bottom - 20 || $0.fading.map { time - $0 > Self.fadeTime } == true }
         if y < bottom - Self.ballRadius {
             death = .fell
             events.append(.died(.fell))
@@ -158,8 +163,8 @@ public struct BlockHop: Sendable {
             if blocks[i].right > Self.width { blocks[i].x = Self.width - blocks[i].w / 2; blocks[i].vx = -abs(blocks[i].vx) }
         }
         if let targetX {
-            let wanted = max(-Self.maxSpeedX, min(Self.maxSpeedX, (targetX - x) * 9))
-            vx += (wanted - vx) * min(1, 16 * dt)
+            let wanted = max(-Self.maxSpeedX, min(Self.maxSpeedX, (targetX - x) * 6))
+            vx += (wanted - vx) * min(1, 10 * dt)
         } else {
             vx *= exp(-5 * dt)
         }
@@ -172,7 +177,7 @@ public struct BlockHop: Sendable {
         y += vy * dt
         let after = y - r
         var events: [Event] = []
-        if vy < 0, let i = blocks.firstIndex(where: { before >= $0.y && after <= $0.y && abs(x - $0.x) <= $0.w / 2 + r * 0.5 }) {
+        if vy < 0, let i = blocks.firstIndex(where: { $0.fading == nil && before >= $0.y && after <= $0.y && abs(x - $0.x) <= $0.w / 2 + r * 0.5 }) {
             let b = blocks[i]
             if let spikes = b.spikes {
                 let at = x - b.left
@@ -186,11 +191,18 @@ public struct BlockHop: Sendable {
             landed = max(landed, y)
             events.append(.bounce)
             if b.kind == .crumbling {
-                blocks.remove(at: i)
+                blocks[i].fading = time
                 events.append(.crumble)
             }
+            // Everything below the block the ball stands on fades away: there's no going back down.
+            for j in blocks.indices where blocks[j].y < b.y - 1 && blocks[j].fading == nil {
+                blocks[j].fading = time
+            }
+            for j in bars.indices where bars[j].y < b.y && bars[j].fading == nil {
+                bars[j].fading = time
+            }
         }
-        for bar in bars where hits(bar) {
+        for bar in bars where bar.fading == nil && hits(bar) {
             death = .bar
             return events + [.died(.bar)]
         }

@@ -99,6 +99,40 @@ final class BlockHopTests: XCTestCase {
         XCTAssertEqual(g.metres, 0)
     }
 
+    /// Steers for the lowest block above the one the ball last bounced on.
+    private func climb(_ g: inout BlockHop, frames: Int, check: (BlockHop) -> Void) {
+        for _ in 0..<frames {
+            let next = g.blocks.filter { $0.fading == nil && $0.y > g.landed - BlockHop.ballRadius + 1 && $0.spikes == nil }
+                .min { $0.y < $1.y }
+            g.step(dt: 1.0 / 60, targetX: next?.x, viewHeight: view)
+            if !g.alive { return }
+            check(g)
+        }
+    }
+
+    func testBlocksBelowTheBallFadeOnceItClimbs() {
+        var g = BlockHop(seed: 3)
+        var sawFading = false
+        climb(&g, frames: 60 * 8) { g in
+            let standing = g.landed - BlockHop.ballRadius
+            for b in g.blocks where b.y < standing - 1 {
+                XCTAssertNotNil(b.fading, "a block below the ball still holds")
+                sawFading = true
+            }
+        }
+        XCTAssertGreaterThan(g.metres, 0)
+        XCTAssertTrue(sawFading)
+    }
+
+    func testFadedBlocksAreGoneSoonAfter() {
+        var g = BlockHop(seed: 3)
+        climb(&g, frames: 60 * 8) { g in
+            for b in g.blocks {
+                if let f = b.fading { XCTAssertLessThanOrEqual(g.time - f, BlockHop.fadeTime + 1.0 / 30) }
+            }
+        }
+    }
+
     func testTheRedLineRisesFasterHigherUp() {
         XCTAssertLessThan(BlockHop.riseSpeed(at: 0), BlockHop.riseSpeed(at: 3_000))
         XCTAssertEqual(BlockHop.riseSpeed(at: 1_000_000), 170)

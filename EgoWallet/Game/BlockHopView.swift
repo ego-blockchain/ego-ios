@@ -86,7 +86,10 @@ final class HopEngine: NSObject, ObservableObject {
 
     @Published private(set) var game = BlockHop(seed: 1)
     @Published private(set) var phase: Phase = .ready
-    var targetX: Double?
+    private(set) var targetX: Double?
+    /// Where the finger and the ball were when the finger came down: the ball moves by
+    /// as much as the finger does, so a tap doesn't throw it across the screen.
+    private var anchor: (finger: Double, ball: Double)?
     var viewHeight: Double = 700
     var onOver: (BlockHop) -> Void = { _ in }
     private var link: CADisplayLink?
@@ -95,13 +98,25 @@ final class HopEngine: NSObject, ObservableObject {
 
     func play() {
         game = BlockHop(seed: UInt64.random(in: 1...UInt64.max))
-        targetX = nil
+        steer(nil)
         phase = .playing
         run()
     }
 
+    func steer(_ finger: Double?) {
+        guard let finger else {
+            anchor = nil
+            targetX = nil
+            return
+        }
+        let a = anchor ?? (finger, game.x)
+        anchor = a
+        targetX = max(0, min(BlockHop.width, a.ball + (finger - a.finger)))
+    }
+
     func pause() {
         guard phase == .playing else { return }
+        steer(nil)
         phase = .paused
         stop()
     }
@@ -153,6 +168,7 @@ struct BlockHopView: View {
     @StateObject private var engine = HopEngine()
     @AppStorage("blockhop.best") private var bestMetres = 0
     @State private var newBest = false
+    @State private var zoneShown: HopZone?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -185,6 +201,15 @@ struct BlockHopView: View {
             }
         }
         .onDisappear { engine.pause() }
+        .onChange(of: HopZone.at(metres: engine.game.metres)) { old, zone in
+            guard zone.from > old.from, engine.phase == .playing else { return }
+            Haptics.success()
+            withAnimation(.easeOut(duration: 0.3)) { zoneShown = zone }
+            Task {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                withAnimation(.easeIn(duration: 0.4)) { if zoneShown == zone { zoneShown = nil } }
+            }
+        }
         .onChange(of: scenePhase) { _, now in
             if now != .active { engine.pause() }
         }
@@ -196,9 +221,23 @@ struct BlockHopView: View {
             ZStack {
                 HopCanvas(game: engine.game)
                 SteerPad(active: engine.phase == .playing) { x in
-                    engine.targetX = x.map { Double($0 / scale) }
+                    engine.steer(x.map { Double($0 / scale) })
                 }
                 hud
+                if let zone = zoneShown, engine.phase == .playing {
+                    VStack(spacing: 2) {
+                        Text(zone.name)
+                            .font(.system(size: 26, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Brand.text)
+                        Text("\(zone.from) m")
+                            .font(.system(.footnote, design: .rounded, weight: .bold))
+                            .foregroundStyle(NL.soft)
+                    }
+                    .padding(.top, 70)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .allowsHitTesting(false)
+                }
                 switch engine.phase {
                 case .ready: startCard
                 case .paused: pausedCard
@@ -361,6 +400,8 @@ private struct HopCanvas: View {
             func px(_ x: Double) -> CGFloat { CGFloat(x) * s }
             func py(_ y: Double) -> CGFloat { size.height - CGFloat(y - cam) * s }
 
+            HopScenery.draw(in: &ctx, size: size, scale: s, camera: cam)
+
             // A mark every 10 m.
             let step = BlockHop.unitsPerMetre * 10
             let base = 40 + BlockHop.ballRadius
@@ -371,9 +412,9 @@ private struct HopCanvas: View {
                     var line = Path()
                     line.move(to: CGPoint(x: 0, y: y))
                     line.addLine(to: CGPoint(x: size.width, y: y))
-                    ctx.stroke(line, with: .color(NL.line), style: StrokeStyle(lineWidth: 1, dash: [4, 6]))
+                    ctx.stroke(line, with: .color(Color.white.opacity(0.08)), style: StrokeStyle(lineWidth: 1, dash: [4, 6]))
                     let metres = Int(((mark - base) / BlockHop.unitsPerMetre).rounded())
-                    ctx.draw(Text("\(metres) m").font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(NL.dim),
+                    ctx.draw(Text("\(metres) m").font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(Color.white.opacity(0.35)),
                              at: CGPoint(x: 8, y: y - 8), anchor: .leading)
                 }
                 mark += step
@@ -395,6 +436,8 @@ private struct HopCanvas: View {
             for bar in game.bars {
                 let y = py(bar.y)
                 guard y > -20, y < size.height + 20 else { continue }
+                var ctx = ctx
+                if let f = bar.fading { ctx.opacity = max(0, 1 - (game.time - f) / BlockHop.fadeTime) }
                 let h = CGFloat(BlockHop.barHeight) * s
                 let rect = CGRect(x: px(bar.x0), y: y - h / 2, width: px(bar.x1) - px(bar.x0), height: h)
                 ctx.fill(Path(roundedRect: rect, cornerRadius: h / 2), with: .color(Brand.coral))
@@ -404,9 +447,18 @@ private struct HopCanvas: View {
 
             // Blocks.
             for b in game.blocks {
-                let top = py(b.y)
+                var top = py(b.y)
                 guard top > -30, top < size.height + 10 else { continue }
+                var ctx = ctx
+                var inset: CGFloat = 0
+                if let f = b.fading {
+                    let t: Double = min(1, (game.time - f) / BlockHop.fadeTime)
+                    ctx.opacity = max(0, 1 - t)
+                    inset = CGFloat(t * b.w * 0.2) * s
+                    top += CGFloat(t * t * 18) * s
+                }
                 let rect = CGRect(x: px(b.left), y: top, width: px(b.right) - px(b.left), height: CGFloat(BlockHop.blockHeight) * s)
+                    .insetBy(dx: inset, dy: 0)
                 let shape = Path(roundedRect: rect, cornerRadius: 4 * s)
                 switch b.kind {
                 case .plain:
@@ -506,6 +558,190 @@ private struct SteerPad: UIViewRepresentable {
                     pager.panGestureRecognizer.require(toFail: press)
                 }
                 next = view.superview
+            }
+        }
+    }
+}
+
+/// The parts of the climb, by height.
+struct HopZone: Equatable {
+    let name: String
+    let from: Int
+
+    static let all = [
+        HopZone(name: "City", from: 0),
+        HopZone(name: "Clouds", from: 40),
+        HopZone(name: "Open sky", from: 120),
+        HopZone(name: "Space", from: 250),
+    ]
+
+    static func at(metres: Int) -> HopZone {
+        all.last { metres >= $0.from } ?? all[0]
+    }
+}
+
+/// The world behind the blocks: a city at the bottom, then clouds, open sky and space.
+/// Each layer moves slower than the blocks, so it feels far away.
+private enum HopScenery {
+    typealias RGB = (Double, Double, Double)
+
+    /// Sky colours at each zone's height, top and bottom of the view.
+    private static let stops: [(metres: Double, top: RGB, bottom: RGB)] = [
+        (0, (0.05, 0.09, 0.16), (0.13, 0.10, 0.17)),
+        (40, (0.08, 0.17, 0.31), (0.15, 0.25, 0.39)),
+        (120, (0.14, 0.08, 0.30), (0.25, 0.12, 0.36)),
+        (250, (0.01, 0.01, 0.04), (0.04, 0.03, 0.09)),
+    ]
+
+    private static func sky(_ metres: Double, top: Bool) -> Color {
+        let m = max(0, metres)
+        var i = 0
+        while i + 1 < stops.count && stops[i + 1].metres <= m { i += 1 }
+        let a = top ? stops[i].top : stops[i].bottom
+        guard i + 1 < stops.count else { return Color(red: a.0, green: a.1, blue: a.2) }
+        let b = top ? stops[i + 1].top : stops[i + 1].bottom
+        let t = min(1, (m - stops[i].metres) / (stops[i + 1].metres - stops[i].metres))
+        return Color(red: a.0 + (b.0 - a.0) * t, green: a.1 + (b.1 - a.1) * t, blue: a.2 + (b.2 - a.2) * t)
+    }
+
+    private struct Building {
+        let x: Double
+        let w: Double
+        let h: Double
+        let seed: UInt64
+    }
+
+    private static func row(seed: UInt64, low: Double, high: Double) -> [Building] {
+        var rng = SplitMix64(seed: seed)
+        var out: [Building] = []
+        var x = -10.0
+        while x < BlockHop.width + 10 {
+            let w = rng.double(in: 24...50)
+            out.append(Building(x: x, w: w, h: rng.double(in: low...high), seed: rng.next()))
+            x += w + rng.double(in: 0...6)
+        }
+        return out
+    }
+
+    private static let back = row(seed: 11, low: 200, high: 480)
+    private static let front = row(seed: 29, low: 110, high: 300)
+
+    static func draw(in ctx: inout GraphicsContext, size: CGSize, scale s: CGFloat, camera cam: Double) {
+        let u = BlockHop.unitsPerMetre
+        let viewH = Double(size.height / s)
+        let full = CGRect(origin: .zero, size: size)
+        ctx.fill(Path(full), with: .linearGradient(
+            Gradient(colors: [sky((cam + viewH) / u, top: true), sky(cam / u, top: false)]),
+            startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+
+        /// Where something at height `a` sits on screen, for a layer moving at `f` of the blocks' speed.
+        func y(_ a: Double, _ f: Double) -> CGFloat { size.height - CGFloat((a - cam) * f) * s }
+
+        stars(&ctx, size: size, s: s, cam: cam, viewH: viewH, y: y)
+
+        // The moon, then a ringed planet, far away.
+        let moon = CGPoint(x: CGFloat(BlockHop.width * 0.78) * s, y: y(175 * u, 0.3))
+        if moon.y > -60 * s, moon.y < size.height + 60 * s {
+            let r = 26 * s
+            ctx.fill(Path(ellipseIn: CGRect(x: moon.x - r, y: moon.y - r, width: r * 2, height: r * 2)),
+                     with: .radialGradient(Gradient(colors: [Color(white: 0.95), Color(white: 0.62)]),
+                                           center: CGPoint(x: moon.x - r * 0.4, y: moon.y - r * 0.4), startRadius: 0, endRadius: r * 1.6))
+            for (dx, dy, cr) in [(-0.3, 0.1, 0.22), (0.25, -0.2, 0.15), (0.1, 0.4, 0.12)] as [(CGFloat, CGFloat, CGFloat)] {
+                ctx.fill(Path(ellipseIn: CGRect(x: moon.x + dx * r - cr * r, y: moon.y + dy * r - cr * r, width: cr * r * 2, height: cr * r * 2)),
+                         with: .color(Color(white: 0.5).opacity(0.35)))
+            }
+        }
+        let planet = CGPoint(x: CGFloat(BlockHop.width * 0.26) * s, y: y(265 * u, 0.3))
+        if planet.y > -120 * s, planet.y < size.height + 120 * s {
+            let r = 62 * s
+            var ring = Path(ellipseIn: CGRect(x: planet.x - r * 1.8, y: planet.y - r * 0.38, width: r * 3.6, height: r * 0.76))
+            ring = ring.applying(CGAffineTransform(translationX: -planet.x, y: -planet.y).concatenating(CGAffineTransform(rotationAngle: -0.25)).concatenating(CGAffineTransform(translationX: planet.x, y: planet.y)))
+            ctx.stroke(ring, with: .color(NL.gold.opacity(0.45)), lineWidth: 5 * s)
+            ctx.fill(Path(ellipseIn: CGRect(x: planet.x - r, y: planet.y - r, width: r * 2, height: r * 2)),
+                     with: .radialGradient(Gradient(colors: [Brand.coral, Brand.violet, Color(red: 0.12, green: 0.06, blue: 0.25)]),
+                                           center: CGPoint(x: planet.x - r * 0.4, y: planet.y - r * 0.5), startRadius: 0, endRadius: r * 1.7))
+        }
+
+        clouds(&ctx, size: size, s: s, cam: cam, viewH: viewH, y: y)
+
+        // The city: a far row and a near row with lit windows.
+        for (list, f, tone) in [(back, 0.35, Color(red: 0.08, green: 0.11, blue: 0.17)), (front, 0.55, Color(red: 0.05, green: 0.07, blue: 0.11))] {
+            guard y(0, f) > -10 else { continue }
+            for b in list {
+                let top = y(b.h, f)
+                guard top < size.height else { continue }
+                let rect = CGRect(x: CGFloat(b.x) * s, y: top, width: CGFloat(b.w) * s, height: y(0, f) - top + 400 * s)
+                ctx.fill(Path(rect), with: .color(tone))
+                guard f > 0.5 else { continue }
+                var rng = SplitMix64(seed: b.seed)
+                var wy = 12.0
+                while wy < b.h - 8 {
+                    var wx = 6.0
+                    while wx < b.w - 8 {
+                        if rng.double(in: 0...1) < 0.28 {
+                            let r = CGRect(x: CGFloat(b.x + wx) * s, y: y(b.h - wy, f), width: 4 * s, height: 5 * s)
+                            ctx.fill(Path(r), with: .color(NL.gold.opacity(rng.double(in: 0.25...0.7))))
+                        }
+                        wx += 9
+                    }
+                    wy += 13
+                }
+            }
+        }
+    }
+
+    private static func stars(_ ctx: inout GraphicsContext, size: CGSize, s: CGFloat, cam: Double, viewH: Double, y: (Double, Double) -> CGFloat) {
+        let f = 0.25
+        let tile = 600.0
+        let start = 90 * BlockHop.unitsPerMetre
+        let first = Int((cam / tile).rounded(.down))
+        let last = Int(((cam + viewH / f) / tile).rounded(.up))
+        guard last >= 0 else { return }
+        for k in max(0, first)...last {
+            let base = Double(k) * tile
+            guard base + tile > start else { continue }
+            var rng = SplitMix64(seed: UInt64(k) &* 0x9E37_79B9 &+ 7)
+            let count = min(26, 3 + Int(max(0, base - start) / 260))
+            for _ in 0..<count {
+                let a = base + rng.double(in: 0...tile)
+                let x = CGFloat(rng.double(in: 0...BlockHop.width)) * s
+                let r = CGFloat(rng.double(in: 0.6...1.8)) * s
+                let alpha = rng.double(in: 0.25...0.9)
+                guard a > start else { continue }
+                let p = CGPoint(x: x, y: y(a, f))
+                guard p.y > -4, p.y < size.height + 4 else { continue }
+                ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(alpha)))
+            }
+        }
+    }
+
+    private static func clouds(_ ctx: inout GraphicsContext, size: CGSize, s: CGFloat, cam: Double, viewH: Double, y: (Double, Double) -> CGFloat) {
+        let f = 0.6
+        let tile = 420.0
+        let low = 25 * BlockHop.unitsPerMetre
+        let high = 170 * BlockHop.unitsPerMetre
+        let first = Int((cam / tile).rounded(.down))
+        let last = Int(((cam + viewH / f) / tile).rounded(.up))
+        guard last >= 0 else { return }
+        for k in max(0, first)...last {
+            let base = Double(k) * tile
+            guard base + tile > low, base < high else { continue }
+            var rng = SplitMix64(seed: UInt64(k) &* 0x51_7CC1 &+ 3)
+            for _ in 0..<2 {
+                let a = base + rng.double(in: 0...tile)
+                let cx = rng.double(in: -30...(BlockHop.width + 30))
+                let w = rng.double(in: 90...170)
+                let alpha = rng.double(in: 0.05...0.12)
+                guard a > low, a < high else { continue }
+                let cy = y(a, f)
+                guard cy > -60 * s, cy < size.height + 60 * s else { continue }
+                for i in 0..<4 {
+                    let pw = w * rng.double(in: 0.45...0.7)
+                    let ph = pw * rng.double(in: 0.45...0.6)
+                    let px = cx - w / 2 + Double(i) * w / 4 + rng.double(in: -6...6)
+                    let r = CGRect(x: CGFloat(px) * s, y: cy - CGFloat(ph) * s * 0.6, width: CGFloat(pw) * s, height: CGFloat(ph) * s)
+                    ctx.fill(Path(ellipseIn: r), with: .color(.white.opacity(alpha)))
+                }
             }
         }
     }
