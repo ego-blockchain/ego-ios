@@ -273,6 +273,8 @@ struct NodeLinkView: View {
     var inTab = false
     /// Whether the tab bar is showing over the game, when it's a tab.
     var tabsShown: Binding<Bool>? = nil
+    /// The switch between the games, in the Game tab.
+    var games: Binding<GameKind>? = nil
     @EnvironmentObject private var model: AppModel
     @State private var day: NodeLink.Day?
     @State private var top: [NodeLink.Ranked] = []
@@ -332,17 +334,6 @@ struct NodeLinkView: View {
         i == 0 || stars(of: i - 1) > 0
     }
 
-    private func tabsButton(_ shown: Binding<Bool>) -> some View {
-        Button {
-            Haptics.tap()
-            withAnimation(.easeOut(duration: 0.25)) { shown.wrappedValue.toggle() }
-        } label: {
-            Image(systemName: shown.wrappedValue ? "dock.arrow.down.rectangle" : "dock.arrow.up.rectangle")
-                .foregroundStyle(NL.lime)
-        }
-        .accessibilityLabel(shown.wrappedValue ? "Hide the tabs" : "Show the tabs")
-    }
-
     private var trophyButton: some View {
         Button {
             Haptics.tap()
@@ -355,11 +346,21 @@ struct NodeLinkView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if inTab {
+            if inTab, let games {
+                HStack(spacing: 18) {
+                    GamePicker(selection: games)
+                    Spacer(minLength: 0)
+                    if paying { trophyButton }
+                    if let tabsShown { GameTabsButton(shown: tabsShown) }
+                }
+                .font(.system(size: 19, weight: .semibold))
+                .padding(.horizontal, 8)
+                .padding(.top, 4)
+            } else if inTab {
                 PageTitle(title: "Node Link") {
                     HStack(spacing: 18) {
                         if paying { trophyButton }
-                        if let tabsShown { tabsButton(tabsShown) }
+                        if let tabsShown { GameTabsButton(shown: tabsShown) }
                     }
                 }
                 .padding(.horizontal, 8)

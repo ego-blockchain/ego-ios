@@ -127,7 +127,7 @@ struct MainTabs: View {
         case .storage: StorageView()
         case .explorer: ExplorerView()
         case .chat: MessengerView()
-        case .game: NodeLinkView(inTab: true, tabsShown: $barInGame)
+        case .game: GamesTab(tabsShown: $barInGame)
         case .settings: SettingsView()
         }
     }
