@@ -922,7 +922,7 @@ struct NodeLinkView: View {
             ("Fewer taps, more stars", "Stars and bigger boards give more points."),
             earning
                 ? ("Every win pays EGOC", "100 points = 1 EGOC. The coins reach your wallet seconds after you finish a level.")
-                : ("New levels every day", "Ten fresh levels each day. Come back for a streak."),
+                : ("New levels every day", "Fresh levels every day. Come back for a streak."),
         ]
         return ZStack {
             Color.black.opacity(0.7).ignoresSafeArea()
@@ -1076,6 +1076,7 @@ struct NodeLinkView: View {
                 result = GameResult(level: level.id, stars: r.stars, points: r.points, improved: r.improved, practice: false, me: r.me, coins: coins, coinNote: note)
             }
             if coins != nil { Haptics.success() }
+            await refreshDay()
             await loadTop()
             if coins != nil {
                 Task {
