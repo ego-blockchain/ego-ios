@@ -160,6 +160,7 @@ struct MainTabs: View {
             .navigationDestination(for: WalletPage.self) { page in
                 switch page {
                 case .earnings: EarningsView()
+                case .game: NodeLinkView()
                 }
             }
             .navigationDestination(for: MessengerPage.self) { page in MessengerPageView(page: page) }

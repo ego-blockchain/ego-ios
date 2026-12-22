@@ -1,0 +1,262 @@
+import Foundation
+
+public enum NodeLink {
+    public struct Level: Codable, Equatable, Sendable {
+        public let id: Int
+        public let w: Int
+        public let h: Int
+        public let hub: Int
+        public let tiles: [Int]
+        public let par: Int
+
+        public init(id: Int, w: Int, h: Int, hub: Int, tiles: [Int], par: Int) {
+            self.id = id
+            self.w = w
+            self.h = h
+            self.hub = hub
+            self.tiles = tiles
+            self.par = par
+        }
+    }
+
+    public struct Score: Codable, Equatable, Sendable {
+        public let points: Int
+        public let stars: Int
+        public let taps: Int
+    }
+
+    public struct Payout: Codable, Equatable, Sendable, Identifiable {
+        public let day: Int
+        public let points: Int
+        public let uegoc: UInt64
+        public let status: String
+        public let hash: String?
+        public var id: Int { day }
+    }
+
+    public struct Me: Codable, Equatable, Sendable {
+        public let address: String
+        public let points: Int
+        public let streak: Int
+        public let bonusPct: Int
+        public let estUegoc: UInt64
+        public let levels: [String: Score]
+        public let history: [Payout]
+
+        enum CodingKeys: String, CodingKey {
+            case address, points, streak, levels, history
+            case bonusPct = "bonus_pct"
+            case estUegoc = "est_uegoc"
+        }
+    }
+
+    public struct Day: Codable, Equatable, Sendable {
+        public let net: String
+        public let open: Bool
+        public let day: Int
+        public let endsAt: Int64
+        public let potUegoc: UInt64
+        public let capUegoc: UInt64
+        public let minBalanceUegoc: UInt64
+        public let players: Int
+        public let totalPoints: Int
+        public let levels: [Level]
+        public var me: Me?
+
+        enum CodingKeys: String, CodingKey {
+            case net, open, day, players, levels, me
+            case endsAt = "ends_at"
+            case potUegoc = "pot_uegoc"
+            case capUegoc = "cap_uegoc"
+            case minBalanceUegoc = "min_balance_uegoc"
+            case totalPoints = "total_points"
+        }
+    }
+
+    public struct Solve: Codable, Equatable, Sendable {
+        public let solved: Bool
+        public let taps: Int
+        public let stars: Int
+        public let points: Int
+        public let improved: Bool
+        public let me: Me
+    }
+
+    public struct Ranked: Codable, Equatable, Sendable, Identifiable {
+        public let address: String
+        public let points: Int
+        public var id: String { address }
+    }
+
+    public struct Top: Codable, Equatable, Sendable {
+        public let day: Int
+        public let top: [Ranked]
+    }
+
+    public enum Failure: LocalizedError, Equatable {
+        case service(String)
+        case offline
+
+        public var errorDescription: String? {
+            switch self {
+            case .service(let why): why
+            case .offline: "No connection to the game server."
+            }
+        }
+    }
+
+    static let dirs: [(bit: Int, dx: Int, dy: Int, back: Int)] = [(1, 0, -1, 4), (2, 1, 0, 8), (4, 0, 1, 1), (8, -1, 0, 2)]
+
+    public static func rotate(_ m: Int) -> Int {
+        ((m << 1) | (m >> 3)) & 15
+    }
+
+    public static func turned(_ m: Int, _ turns: Int) -> Int {
+        var x = m
+        for _ in 0..<(((turns % 4) + 4) % 4) { x = rotate(x) }
+        return x
+    }
+
+    public static func degree(_ m: Int) -> Int {
+        (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1)
+    }
+
+    static func neighbor(_ i: Int, _ d: Int, _ w: Int, _ h: Int) -> Int? {
+        let x = i % w + dirs[d].dx
+        let y = i / w + dirs[d].dy
+        return x >= 0 && x < w && y >= 0 && y < h ? y * w + x : nil
+    }
+
+    public static func distances(_ tiles: [Int], w: Int, h: Int, hub: Int) -> [Int] {
+        var dist = Array(repeating: -1, count: tiles.count)
+        guard hub >= 0, hub < tiles.count else { return dist }
+        dist[hub] = 0
+        var queue = [hub]
+        var q = 0
+        while q < queue.count {
+            let i = queue[q]
+            q += 1
+            for d in 0..<4 where tiles[i] & dirs[d].bit != 0 {
+                guard let j = neighbor(i, d, w, h), dist[j] < 0, tiles[j] & dirs[d].back != 0 else { continue }
+                dist[j] = dist[i] + 1
+                queue.append(j)
+            }
+        }
+        return dist
+    }
+
+    public static func solved(_ tiles: [Int], w: Int, h: Int, hub: Int) -> Bool {
+        for i in tiles.indices {
+            for d in 0..<4 where tiles[i] & dirs[d].bit != 0 {
+                guard let j = neighbor(i, d, w, h), tiles[j] & dirs[d].back != 0 else { return false }
+            }
+        }
+        return distances(tiles, w: w, h: h, hub: hub).allSatisfy { $0 >= 0 }
+    }
+
+    public static func replay(_ level: Level, moves: [Int]) -> Bool {
+        var tiles = level.tiles
+        for i in moves {
+            guard tiles.indices.contains(i) else { return false }
+            tiles[i] = rotate(tiles[i])
+        }
+        return solved(tiles, w: level.w, h: level.h, hub: level.hub)
+    }
+
+    public static func stars(taps: Int, par: Int) -> Int {
+        if taps <= par { return 3 }
+        if taps <= par + max(2, Int((Double(par) / 2).rounded(.up))) { return 2 }
+        return 1
+    }
+
+    public static func points(_ level: Level, stars: Int, bonusPct: Int) -> Int {
+        let factor = [0, 1, 1.2, 1.5][max(0, min(3, stars))]
+        return Int((10 * Double(level.tiles.count) * factor * Double(100 + bonusPct) / 100).rounded())
+    }
+
+    public static func day(net: EgoChain, address: String, session: URLSession = .shared) async throws -> Day {
+        var parts = URLComponents()
+        parts.queryItems = [URLQueryItem(name: "net", value: net.rawValue), URLQueryItem(name: "address", value: address)]
+        return try decode(try await request("GET", "/game/day?" + (parts.percentEncodedQuery ?? ""), body: nil, session: session))
+    }
+
+    public static func solve(net: EgoChain, address: String, day: Int, level: Int, moves: [Int], session: URLSession = .shared) async throws -> Solve {
+        let body: [String: Any] = ["net": net.rawValue, "address": address, "day": day, "level": level, "moves": moves]
+        return try decode(try await request("POST", "/game/solve", body: body, session: session))
+    }
+
+    public static func top(net: EgoChain, session: URLSession = .shared) async throws -> Top {
+        try decode(try await request("GET", "/game/top?net=\(net.rawValue)", body: nil, session: session))
+    }
+
+    static func decode<T: Decodable>(_ data: Data) throws -> T {
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let error = object["error"] as? String {
+            throw Failure.service(error)
+        }
+        do { return try JSONDecoder().decode(T.self, from: data) } catch { throw Failure.service("The game server sent an answer the app doesn't understand.") }
+    }
+
+    static func request(_ method: String, _ path: String, body: [String: Any]?, session: URLSession) async throws -> Data {
+        guard let url = URL(string: Presale.service + path) else { throw Failure.service("Bad address") }
+        var req = URLRequest(url: url, timeoutInterval: 20)
+        req.httpMethod = method
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        do {
+            let (data, _) = try await session.data(for: req)
+            return data
+        } catch {
+            throw Failure.offline
+        }
+    }
+}
+
+public final class NodeLinkPending {
+    public struct Item: Codable, Equatable {
+        public let net: String
+        public let day: Int
+        public let level: Int
+        public let moves: [Int]
+
+        public init(net: String, day: Int, level: Int, moves: [Int]) {
+            self.net = net
+            self.day = day
+            self.level = level
+            self.moves = moves
+        }
+    }
+
+    private let url: URL
+    private let lock = NSLock()
+
+    public init(url: URL) {
+        self.url = url
+    }
+
+    public func all() -> [Item] {
+        lock.lock(); defer { lock.unlock() }
+        return read()
+    }
+
+    public func add(_ item: Item) {
+        lock.lock(); defer { lock.unlock() }
+        write(Array((read() + [item]).suffix(30)))
+    }
+
+    public func replace(_ items: [Item]) {
+        lock.lock(); defer { lock.unlock() }
+        write(items)
+    }
+
+    private func read() -> [Item] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode([Item].self, from: data)) ?? []
+    }
+
+    private func write(_ items: [Item]) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(items).write(to: url, options: .atomic)
+    }
+}

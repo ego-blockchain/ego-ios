@@ -1,0 +1,66 @@
+import XCTest
+@testable import EgoKit
+
+final class NodeLinkTests: XCTestCase {
+    let level = NodeLink.Level(
+        id: 1, w: 5, h: 5, hub: 12,
+        tiles: [2, 6, 13, 1, 8, 3, 9, 13, 5, 11, 1, 14, 11, 6, 4, 12, 7, 12, 9, 6, 12, 1, 1, 1, 3],
+        par: 37
+    )
+    let moves = [0, 2, 2, 2, 3, 3, 3, 4, 4, 4, 7, 7, 8, 9, 9, 9, 10, 13, 14, 14, 15, 15, 15, 16, 16, 16, 18, 19, 20, 20, 21, 21, 21, 23, 24, 24, 24]
+
+    func testTheServersSolutionConnectsEveryComputerHereToo() {
+        XCTAssertFalse(NodeLink.solved(level.tiles, w: 5, h: 5, hub: 12))
+        XCTAssertEqual(NodeLink.distances(level.tiles, w: 5, h: 5, hub: 12).filter { $0 >= 0 }.count, 11)
+        XCTAssertEqual(moves.count, level.par)
+        XCTAssertTrue(NodeLink.replay(level, moves: moves))
+        XCTAssertFalse(NodeLink.replay(level, moves: Array(moves.dropLast())))
+        XCTAssertFalse(NodeLink.replay(level, moves: moves + [25]))
+        XCTAssertTrue(NodeLink.replay(level, moves: moves + [0, 0, 0, 0]))
+    }
+
+    func testTilesTurnClockwise() {
+        XCTAssertEqual(NodeLink.rotate(1), 2)
+        XCTAssertEqual(NodeLink.rotate(8), 1)
+        XCTAssertEqual(NodeLink.rotate(5), 10)
+        XCTAssertEqual(NodeLink.turned(3, 4), 3)
+        XCTAssertEqual(NodeLink.turned(3, 5), 6)
+        XCTAssertEqual(NodeLink.turned(3, -1), 9)
+    }
+
+    func testStarsAndPointsMatchTheServer() {
+        XCTAssertEqual(NodeLink.stars(taps: 10, par: 10), 3)
+        XCTAssertEqual(NodeLink.stars(taps: 15, par: 10), 2)
+        XCTAssertEqual(NodeLink.stars(taps: 16, par: 10), 1)
+        XCTAssertEqual(NodeLink.stars(taps: 4, par: 2), 2)
+        XCTAssertEqual(NodeLink.points(level, stars: 3, bonusPct: 0), 375)
+        XCTAssertEqual(NodeLink.points(level, stars: 2, bonusPct: 30), 390)
+        XCTAssertEqual(NodeLink.points(level, stars: 1, bonusPct: 50), 375)
+    }
+
+    func testTheDayAnswerDecodes() throws {
+        let json = #"{"net":"testnet","open":true,"opens_at":0,"day":20000,"ends_at":1728086400,"game_wallet":"egot1x","pot_uegoc":1000000000,"cap_uegoc":50000000,"min_balance_uegoc":100000000,"players":3,"total_points":900,"levels":[{"id":1,"w":5,"h":5,"hub":12,"tiles":[2,6,13,1,8,3,9,13,5,11,1,14,11,6,4,12,7,12,9,6,12,1,1,1,3],"par":37}],"me":{"address":"egot1a","points":375,"streak":2,"bonus_pct":20,"est_uegoc":416666666,"levels":{"1":{"points":375,"stars":3,"taps":37}},"history":[{"day":19999,"points":500,"uegoc":12000000,"status":"paid","hash":"0xab"},{"day":19998,"points":80,"uegoc":0,"status":"low_balance","hash":null}]}}"#
+        let day = try JSONDecoder().decode(NodeLink.Day.self, from: Data(json.utf8))
+        XCTAssertEqual(day.levels.first, level)
+        XCTAssertEqual(day.me?.levels["1"]?.stars, 3)
+        XCTAssertEqual(day.me?.bonusPct, 20)
+        XCTAssertEqual(day.me?.history.last?.status, "low_balance")
+        XCTAssertNil(day.me?.history.last?.hash)
+        XCTAssertEqual(day.potUegoc, 1_000_000_000)
+    }
+
+    func testAServerErrorIsShownAsItsMessage() {
+        XCTAssertThrowsError(try NodeLink.decode(Data(#"{"error":"That day is over. Today has new levels."}"#.utf8)) as NodeLink.Top) {
+            XCTAssertEqual($0.localizedDescription, "That day is over. Today has new levels.")
+        }
+    }
+
+    func testUnsentSolvesAreKeptOnThePhone() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("nodelink-\(UUID().uuidString).json")
+        let book = NodeLinkPending(url: url)
+        book.add(.init(net: "testnet", day: 20000, level: 1, moves: moves))
+        XCTAssertEqual(NodeLinkPending(url: url).all().first?.moves, moves)
+        book.replace([])
+        XCTAssertTrue(NodeLinkPending(url: url).all().isEmpty)
+    }
+}

@@ -1,0 +1,1006 @@
+import EgoKit
+import SwiftUI
+import UIKit
+
+enum NL {
+    static let ink = Color(red: 0.020, green: 0.031, blue: 0.024)
+    static let tile = Color(red: 0.055, green: 0.082, blue: 0.071)
+    static let tileOn = Color(red: 0.067, green: 0.114, blue: 0.086)
+    static let edge = Color(red: 0.102, green: 0.149, blue: 0.129)
+    static let bed = Color(red: 0.094, green: 0.129, blue: 0.114)
+    static let bedOn = Color(red: 0.122, green: 0.227, blue: 0.094)
+    static let off = Color(red: 0.204, green: 0.267, blue: 0.235)
+    static let lime = Color(red: 0.714, green: 0.953, blue: 0.416)
+    static let mint = Color(red: 0.369, green: 0.918, blue: 0.831)
+    static let teal = Color(red: 0.176, green: 0.831, blue: 0.749)
+    static let gold = Color(red: 0.961, green: 0.843, blue: 0.431)
+    static let soft = Color(red: 0.62, green: 0.72, blue: 0.67)
+    static let dim = Color(red: 0.37, green: 0.47, blue: 0.42)
+    static let panel = Color(red: 0.047, green: 0.071, blue: 0.059)
+    static let line = Color(red: 0.11, green: 0.165, blue: 0.137)
+    static let button = LinearGradient(colors: [Color(red: 0.78, green: 0.97, blue: 0.52), Color(red: 0.6, green: 0.85, blue: 0.31)], startPoint: .top, endPoint: .bottom)
+}
+
+struct CableArms: Shape {
+    let mask: Int
+
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let c = CGPoint(x: r.midX, y: r.midY)
+        let ends: [(Int, CGPoint)] = [(1, CGPoint(x: r.midX, y: r.minY)), (2, CGPoint(x: r.maxX, y: r.midY)), (4, CGPoint(x: r.midX, y: r.maxY)), (8, CGPoint(x: r.minX, y: r.midY))]
+        for (bit, e) in ends where mask & bit != 0 {
+            p.move(to: c)
+            p.addLine(to: e)
+        }
+        return p
+    }
+}
+
+struct FlowDashes: Shape {
+    let mask: Int
+    var phase: CGFloat
+
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
+
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let half = r.width / 2
+        let dash = r.width * 0.05
+        let period = r.width * 0.18
+        let dirs: [(Int, CGFloat, CGFloat)] = [(1, 0, -1), (2, 1, 0), (4, 0, 1), (8, -1, 0)]
+        for (bit, dx, dy) in dirs where mask & bit != 0 {
+            var s = phase.truncatingRemainder(dividingBy: 1) * period - period
+            while s < half {
+                let a = max(0, s)
+                let b = min(half, s + dash)
+                if b > a {
+                    p.move(to: CGPoint(x: r.midX + dx * a, y: r.midY + dy * a))
+                    p.addLine(to: CGPoint(x: r.midX + dx * b, y: r.midY + dy * b))
+                }
+                s += period
+            }
+        }
+        return p
+    }
+}
+
+struct Hexagon: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let pts = [
+            CGPoint(x: r.midX, y: r.minY), CGPoint(x: r.maxX, y: r.minY + r.height * 0.25),
+            CGPoint(x: r.maxX, y: r.minY + r.height * 0.75), CGPoint(x: r.midX, y: r.maxY),
+            CGPoint(x: r.minX, y: r.minY + r.height * 0.75), CGPoint(x: r.minX, y: r.minY + r.height * 0.25),
+        ]
+        p.addLines(pts)
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct FlowLayer: View {
+    let mask: Int
+    let size: CGFloat
+    @State private var phase: CGFloat = 0
+
+    var body: some View {
+        FlowDashes(mask: mask, phase: phase)
+            .stroke(Color.white.opacity(0.85), style: StrokeStyle(lineWidth: size * 0.035, lineCap: .round))
+            .onAppear {
+                withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { phase = 1 }
+            }
+    }
+}
+
+struct ComputerIcon: View {
+    let size: CGFloat
+    let on: Bool
+
+    var body: some View {
+        let stand = on ? NL.teal : NL.off
+        VStack(spacing: 0) {
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.07, style: .continuous)
+                    .fill(Color(red: 0.043, green: 0.071, blue: 0.059))
+                RoundedRectangle(cornerRadius: size * 0.07, style: .continuous)
+                    .stroke(on ? NL.mint : NL.off, lineWidth: size * 0.03)
+                RoundedRectangle(cornerRadius: size * 0.03, style: .continuous)
+                    .fill(on
+                          ? AnyShapeStyle(LinearGradient(colors: [Color(red: 0.6, green: 0.965, blue: 0.894), Color(red: 0.078, green: 0.722, blue: 0.651)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                          : AnyShapeStyle(Color(red: 0.071, green: 0.106, blue: 0.09)))
+                    .padding(size * 0.05)
+            }
+            .frame(width: size * 0.46, height: size * 0.33)
+            Rectangle().fill(stand).frame(width: size * 0.1, height: size * 0.06)
+            RoundedRectangle(cornerRadius: size * 0.025).fill(stand).frame(width: size * 0.28, height: size * 0.05)
+        }
+        .shadow(color: on ? NL.mint.opacity(0.55) : .clear, radius: size * 0.08)
+        .offset(y: size * 0.04)
+        .allowsHitTesting(false)
+    }
+}
+
+struct CoreIcon: View {
+    let size: CGFloat
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(NL.lime.opacity(0.55), lineWidth: size * 0.025)
+                .frame(width: size * 0.72, height: size * 0.72)
+                .scaleEffect(pulse ? 1.25 : 0.82)
+                .opacity(pulse ? 0 : 0.8)
+            Circle()
+                .fill(RadialGradient(colors: [Color(red: 0.965, green: 1, blue: 0.878), NL.lime, Color(red: 0.247, green: 0.384, blue: 0.071)], center: UnitPoint(x: 0.4, y: 0.35), startRadius: 0, endRadius: size * 0.32))
+                .frame(width: size * 0.54, height: size * 0.54)
+                .shadow(color: NL.lime.opacity(0.8), radius: size * 0.1)
+            Hexagon()
+                .fill(Color(red: 0.039, green: 0.071, blue: 0.031).opacity(0.85))
+                .frame(width: size * 0.27, height: size * 0.31)
+            Text("E")
+                .font(.system(size: size * 0.18, weight: .black, design: .rounded))
+                .foregroundStyle(NL.lime)
+        }
+        .allowsHitTesting(false)
+        .onAppear {
+            withAnimation(.easeOut(duration: 2.2).repeatForever(autoreverses: false)) { pulse = true }
+        }
+    }
+}
+
+struct NodeLinkTile: View {
+    let mask: Int
+    let turns: Int
+    let on: Bool
+    let leaf: Bool
+    let hub: Bool
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.18, style: .continuous)
+                .fill(on ? NL.tileOn : NL.tile)
+                .overlay(RoundedRectangle(cornerRadius: size * 0.18, style: .continuous).stroke(on ? NL.bedOn : NL.edge, lineWidth: 1))
+                .padding(size * 0.04)
+            ZStack {
+                CableArms(mask: mask)
+                    .stroke(on ? NL.bedOn : NL.bed, style: StrokeStyle(lineWidth: size * 0.26, lineCap: .round))
+                CableArms(mask: mask)
+                    .stroke(on ? NL.lime : NL.off, style: StrokeStyle(lineWidth: size * 0.11, lineCap: .round))
+                    .shadow(color: on ? NL.lime.opacity(0.75) : .clear, radius: size * 0.07)
+                Circle()
+                    .fill(on ? NL.lime : NL.off)
+                    .frame(width: size * 0.2, height: size * 0.2)
+                if on {
+                    FlowLayer(mask: mask, size: size)
+                }
+            }
+            .frame(width: size, height: size)
+            .rotationEffect(.degrees(Double(turns) * 90))
+            .animation(.spring(response: 0.22, dampingFraction: 0.62), value: turns)
+            if hub { CoreIcon(size: size) }
+            if leaf { ComputerIcon(size: size, on: on) }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+struct NodeLinkBoard: View {
+    let level: NodeLink.Level
+    let turns: [Int]
+    let dist: [Int]
+    let celebrate: Bool
+    let onTap: (Int) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = floor(min(geo.size.width / CGFloat(level.w), geo.size.height / CGFloat(level.h)))
+            VStack(spacing: 0) {
+                ForEach(0..<level.h, id: \.self) { y in
+                    HStack(spacing: 0) {
+                        ForEach(0..<level.w, id: \.self) { x in
+                            let i = y * level.w + x
+                            let mask = level.tiles[i]
+                            NodeLinkTile(
+                                mask: mask,
+                                turns: i < turns.count ? turns[i] : 0,
+                                on: i < dist.count && dist[i] >= 0,
+                                leaf: NodeLink.degree(mask) == 1 && i != level.hub,
+                                hub: i == level.hub,
+                                size: size
+                            )
+                            .scaleEffect(celebrate ? 1.1 : 1)
+                            .brightness(celebrate ? 0.18 : 0)
+                            .animation(.spring(response: 0.28, dampingFraction: 0.45).delay(Double(max(i < dist.count ? dist[i] : 0, 0)) * 0.045), value: celebrate)
+                            .contentShape(Rectangle())
+                            .onTapGesture { onTap(i) }
+                        }
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .aspectRatio(CGFloat(level.w) / CGFloat(level.h), contentMode: .fit)
+    }
+}
+
+struct StarRow: View {
+    let stars: Int
+    var size: CGFloat = 12
+    var pop = false
+    @State private var shown = false
+
+    var body: some View {
+        HStack(spacing: size * 0.15) {
+            ForEach(0..<3, id: \.self) { i in
+                Image(systemName: "star.fill")
+                    .font(.system(size: size, weight: .bold))
+                    .foregroundStyle(i < stars ? NL.gold : Color(red: 0.14, green: 0.19, blue: 0.17))
+                    .shadow(color: i < stars ? NL.gold.opacity(0.6) : .clear, radius: pop ? size * 0.25 : 0)
+                    .scaleEffect(pop && i < stars ? (shown ? 1 : 0.2) : 1)
+                    .rotationEffect(.degrees(pop && i < stars && !shown ? -25 : 0))
+                    .opacity(pop && i < stars ? (shown ? 1 : 0) : 1)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.5).delay(0.25 + Double(i) * 0.22), value: shown)
+            }
+        }
+        .onAppear { if pop { shown = true } }
+    }
+}
+
+private struct GameResult: Equatable {
+    let level: Int
+    let stars: Int
+    var points: Int
+    var improved: Bool
+    let practice: Bool
+    var me: NodeLink.Me?
+    var error: String?
+}
+
+private struct Progress: Codable {
+    var turns: [Int]
+    var moves: [Int]
+}
+
+struct NodeLinkCard: View {
+    var body: some View {
+        NavigationLink(value: WalletPage.game) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().fill(NL.lime.opacity(0.16))
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(NL.lime)
+                }
+                .frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Node Link")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Brand.text)
+                    #if APP_STORE
+                    Text("A daily puzzle: connect every computer")
+                        .font(.caption)
+                        .foregroundStyle(Brand.muted)
+                    #else
+                    Text("Daily puzzle · points turn into EGOC")
+                        .font(.caption)
+                        .foregroundStyle(Brand.muted)
+                    #endif
+                }
+                Spacer()
+                Text("Play")
+                    .font(.caption.weight(.heavy))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(NL.button)
+                    .foregroundStyle(Color(red: 0.04, green: 0.07, blue: 0.02))
+                    .clipShape(Capsule())
+            }
+            .card()
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct NodeLinkView: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var day: NodeLink.Day?
+    @State private var top: [NodeLink.Ranked] = []
+    @State private var problem: String?
+    @State private var idx = 0
+    @State private var progress = Progress(turns: [], moves: [])
+    @State private var result: GameResult?
+    @State private var sending = false
+    @State private var celebrate = false
+    @State private var local: [Int: Int] = [:]
+    @State private var intro = !UserDefaults.standard.bool(forKey: "nodelink.intro")
+    @State private var now = Date()
+    @State private var online = 0
+    @State private var reloadingDay = false
+
+    #if APP_STORE
+    private let earning = false
+    #else
+    private let earning = true
+    #endif
+
+    private var net: EgoChain { EgoNetwork.current }
+
+    private var level: NodeLink.Level? {
+        guard let day, day.levels.indices.contains(idx) else { return nil }
+        return day.levels[idx]
+    }
+
+    private var masks: [Int] {
+        guard let level, progress.turns.count == level.tiles.count else { return level?.tiles ?? [] }
+        return level.tiles.enumerated().map { NodeLink.turned($0.element, progress.turns[$0.offset]) }
+    }
+
+    private var dist: [Int] {
+        guard let level else { return [] }
+        return NodeLink.distances(masks, w: level.w, h: level.h, hub: level.hub)
+    }
+
+    private var solved: Bool {
+        guard let level else { return false }
+        return NodeLink.solved(masks, w: level.w, h: level.h, hub: level.hub)
+    }
+
+    private var leaves: [Int] {
+        guard let level else { return [] }
+        return level.tiles.indices.filter { NodeLink.degree(level.tiles[$0]) == 1 && $0 != level.hub }
+    }
+
+    private var paying: Bool { earning && (day?.open ?? false) }
+
+    private func stars(of i: Int) -> Int {
+        max(day?.me?.levels[String(i)]?.stars ?? 0, local[i] ?? 0)
+    }
+
+    private func unlocked(_ i: Int) -> Bool {
+        i == 0 || stars(of: i - 1) > 0
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let day {
+                    header(day)
+                    levelStrip(day)
+                    if let level {
+                        boardSection(day, level)
+                    }
+                    if paying {
+                        potCard(day)
+                        topCard(day)
+                        historyCard(day)
+                    } else if earning {
+                        notice("Points and coins are not open on \(net.name) yet. Play the levels for practice.")
+                    }
+                } else if let problem {
+                    VStack(spacing: 12) {
+                        Text("The game server can't be reached right now.")
+                            .foregroundStyle(NL.soft)
+                        Text(problem).font(.caption).foregroundStyle(NL.dim)
+                        Button("Try again") { Task { await load() } }
+                            .buttonStyle(PrimaryButtonStyle())
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(24)
+                    .background(NL.panel)
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                } else {
+                    HStack { Spacer(); ProgressView().tint(NL.lime); Spacer() }.padding(40)
+                }
+            }
+            .padding(16)
+            .padding(.top, 6)
+        }
+        .roomForBar()
+        .background(
+            ZStack {
+                NL.ink
+                RadialGradient(colors: [NL.lime.opacity(0.08), .clear], center: .topTrailing, startRadius: 0, endRadius: 420)
+                RadialGradient(colors: [NL.mint.opacity(0.06), .clear], center: .topLeading, startRadius: 0, endRadius: 380)
+            }
+            .ignoresSafeArea()
+        )
+        .navigationTitle("Node Link")
+        .navigationBarTitleDisplayMode(.inline)
+        .overlay {
+            if intro { introOverlay }
+        }
+        .task { await load() }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { t in
+            now = t
+            if let day, Int64(t.timeIntervalSince1970) >= day.endsAt + 2, !reloadingDay {
+                reloadingDay = true
+                Task {
+                    await load()
+                    try? await Task.sleep(for: .seconds(30))
+                    reloadingDay = false
+                }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                await loadTop()
+                await flushPending()
+            }
+        }
+    }
+
+    private func header(_ day: NodeLink.Day) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("DAILY PUZZLE · \(net.name.uppercased())")
+                        .font(.caption2.weight(.bold))
+                        .tracking(2.5)
+                        .foregroundStyle(NL.lime.opacity(0.8))
+                    (Text("Node ").foregroundStyle(.white) + Text("Link").foregroundStyle(NL.lime))
+                        .font(.system(size: 30, weight: .black, design: .rounded))
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("New levels in").font(.caption2).foregroundStyle(NL.dim)
+                    Text(countdown(day.endsAt)).font(.system(.headline, design: .rounded).monospacedDigit()).foregroundStyle(.white)
+                }
+            }
+            if paying, let me = day.me {
+                HStack(spacing: 8) {
+                    stat("Today", "\(me.points.formatted()) pts", .white)
+                    stat("Your share", "≈ \(Egoc.format(Double(me.estUegoc), digits: 2))", NL.lime)
+                    stat("Streak", "🔥 \(me.streak)d +\(me.bonusPct)%", .white)
+                }
+                if let balance = model.balance, balance < day.minBalanceUegoc {
+                    notice("Hold at least \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC at midnight UTC to get your coins. You collect points either way.")
+                }
+            }
+        }
+    }
+
+    private func stat(_ label: String, _ value: String, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.caption2).foregroundStyle(NL.dim)
+            Text(value)
+                .font(.system(.subheadline, design: .rounded).weight(.bold).monospacedDigit())
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .contentTransition(.numericText())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(NL.panel)
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(NL.line))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func notice(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(Brand.warning)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(Brand.warning.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func levelStrip(_ day: NodeLink.Day) -> some View {
+        ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(day.levels.indices, id: \.self) { i in
+                        if i > 0 {
+                            Capsule()
+                                .fill(stars(of: i - 1) > 0 ? AnyShapeStyle(LinearGradient(colors: [NL.mint, NL.lime], startPoint: .leading, endPoint: .trailing)) : AnyShapeStyle(NL.line))
+                                .frame(width: 14, height: 3)
+                        }
+                        let s = stars(of: i)
+                        let open = unlocked(i)
+                        Button {
+                            guard open else { return }
+                            Haptics.tap()
+                            select(i)
+                        } label: {
+                            VStack(spacing: 4) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                        .fill(s > 0 ? AnyShapeStyle(NL.button) : AnyShapeStyle(i == idx ? NL.tileOn : NL.panel))
+                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                        .stroke(i == idx ? NL.lime : NL.line, lineWidth: i == idx ? 2 : 1)
+                                    if open {
+                                        Text("\(i + 1)")
+                                            .font(.system(.subheadline, design: .rounded).weight(.black))
+                                            .foregroundStyle(s > 0 ? Color(red: 0.04, green: 0.07, blue: 0.02) : .white)
+                                    } else {
+                                        Image(systemName: "lock.fill").font(.caption2).foregroundStyle(NL.dim)
+                                    }
+                                }
+                                .frame(width: 40, height: 40)
+                                .shadow(color: i == idx ? NL.lime.opacity(0.5) : .clear, radius: 8)
+                                StarRow(stars: s, size: 8)
+                            }
+                            .opacity(open ? 1 : 0.45)
+                        }
+                        .buttonStyle(.plain)
+                        .id(i)
+                    }
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 6)
+            }
+            .onAppear { reader.scrollTo(idx, anchor: .center) }
+            .onChange(of: idx) { _, i in withAnimation { reader.scrollTo(i, anchor: .center) } }
+        }
+    }
+
+    private func boardSection(_ day: NodeLink.Day, _ level: NodeLink.Level) -> some View {
+        let lit = leaves.filter { dist.indices.contains($0) && dist[$0] >= 0 }.count
+        let taps = progress.moves.count
+        let best = day.me?.levels[String(level.id)]
+        return VStack(spacing: 12) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Level \(level.id + 1) · \(level.w)×\(level.h)")
+                        .font(.system(.headline, design: .rounded))
+                        .foregroundStyle(.white)
+                    HStack(spacing: 6) {
+                        Text("Online \(lit)/\(leaves.count)")
+                        if let best {
+                            Text("· best")
+                            StarRow(stars: best.stars, size: 8)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(NL.dim)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("Taps · par \(level.par)").font(.caption2).foregroundStyle(NL.dim)
+                    HStack(spacing: 6) {
+                        Text("\(taps)")
+                            .font(.system(.headline, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .contentTransition(.numericText())
+                        StarRow(stars: taps == 0 ? 3 : NodeLink.stars(taps: taps, par: level.par), size: 9)
+                    }
+                }
+                Button { undo() } label: {
+                    Image(systemName: "arrow.uturn.backward").font(.subheadline.weight(.bold))
+                        .frame(width: 38, height: 38)
+                        .background(NL.panel)
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(NL.line))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .foregroundStyle(NL.soft)
+                Button { restart() } label: {
+                    Image(systemName: "arrow.counterclockwise").font(.subheadline.weight(.bold))
+                        .frame(width: 38, height: 38)
+                        .background(NL.panel)
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(NL.line))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .foregroundStyle(NL.soft)
+            }
+            GeometryReader { geo in
+                Capsule().fill(NL.line)
+                    .overlay(alignment: .leading) {
+                        Capsule()
+                            .fill(LinearGradient(colors: [NL.mint, NL.lime], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: leaves.isEmpty ? 0 : geo.size.width * CGFloat(lit) / CGFloat(leaves.count))
+                            .animation(.easeOut(duration: 0.35), value: lit)
+                    }
+            }
+            .frame(height: 6)
+            ZStack {
+                NodeLinkBoard(level: level, turns: progress.turns, dist: dist, celebrate: celebrate) { i in tap(i) }
+                    .id("\(day.day)-\(level.id)")
+                    .padding(10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(RadialGradient(colors: [NL.lime.opacity(0.07), NL.ink], center: .center, startRadius: 0, endRadius: 320))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .stroke(solved ? NL.lime.opacity(0.5) : NL.line, lineWidth: solved ? 1.5 : 1)
+                    )
+                    .shadow(color: solved ? NL.lime.opacity(0.35) : .black.opacity(0.5), radius: solved ? 24 : 18)
+                if let result, result.level == level.id {
+                    resultCard(result, level, last: idx == day.levels.count - 1)
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+            }
+            if solved && result == nil {
+                HStack(spacing: 10) {
+                    Button("Play again for more stars") { restart() }
+                        .buttonStyle(SecondaryButtonStyle())
+                    if idx < day.levels.count - 1 {
+                        Button("Next level") { select(idx + 1) }
+                            .buttonStyle(PrimaryButtonStyle())
+                    }
+                }
+            } else {
+                Text("Tap a tile to turn it. Connect every computer to the core.")
+                    .font(.caption)
+                    .foregroundStyle(NL.dim)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func resultCard(_ r: GameResult, _ level: NodeLink.Level, last: Bool) -> some View {
+        VStack(spacing: 10) {
+            Text("LEVEL \(level.id + 1) CONNECTED")
+                .font(.caption2.weight(.heavy))
+                .tracking(2.5)
+                .foregroundStyle(NL.lime.opacity(0.85))
+            StarRow(stars: r.stars, size: 34, pop: true)
+            if sending {
+                Text("Saving your points…").font(.subheadline).foregroundStyle(NL.soft)
+            } else if let error = r.error {
+                Text(error).font(.footnote).foregroundStyle(Brand.warning).multilineTextAlignment(.center)
+            } else {
+                Text("+\(r.points.formatted())")
+                    .font(.system(size: 44, weight: .black, design: .rounded).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .contentTransition(.numericText(value: Double(r.points)))
+                Text(r.practice ? "practice points" : r.improved ? "points · new best" : "points · your best here is higher")
+                    .font(.caption)
+                    .foregroundStyle(NL.soft)
+                if let me = r.me {
+                    HStack(spacing: 8) {
+                        stat("Today", "\(me.points.formatted()) pts", .white)
+                        stat("Your share", "≈ \(Egoc.format(Double(me.estUegoc), digits: 2)) EGOC", NL.lime)
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                if r.stars < 3 {
+                    Button("Try for 3 stars") {
+                        result = nil
+                        restart()
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                }
+                if last {
+                    Button("Done") { withAnimation { result = nil } }
+                        .buttonStyle(PrimaryButtonStyle())
+                } else {
+                    Button("Next level") { select(idx + 1) }
+                        .buttonStyle(PrimaryButtonStyle())
+                }
+            }
+            .padding(.top, 4)
+        }
+        .padding(20)
+        .background(.ultraThinMaterial.opacity(0.6))
+        .background(NL.panel.opacity(0.92))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(NL.lime.opacity(0.25)))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(18)
+        .shadow(color: .black.opacity(0.6), radius: 30)
+    }
+
+    private func potCard(_ day: NodeLink.Day) -> some View {
+        let share = day.totalPoints > 0 ? Double(day.me?.points ?? 0) / Double(day.totalPoints) : 0
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("TODAY'S POT").font(.caption2.weight(.bold)).tracking(2).foregroundStyle(NL.dim)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(Egoc.format(Double(day.potUegoc), digits: 0))
+                    .font(.system(size: 32, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("EGOC").font(.headline.weight(.heavy)).foregroundStyle(NL.lime)
+            }
+            Text("Split by points at 00:00 UTC · max \(Egoc.format(Double(day.capUegoc), digits: 0)) EGOC per wallet")
+                .font(.caption)
+                .foregroundStyle(NL.dim)
+            HStack(spacing: 8) {
+                stat("Players", "\(day.players)", .white)
+                stat("All points", day.totalPoints.formatted(), .white)
+            }
+            Text("Your part of today's points").font(.caption2).foregroundStyle(NL.dim)
+            GeometryReader { geo in
+                Capsule().fill(NL.line).overlay(alignment: .leading) {
+                    Capsule().fill(LinearGradient(colors: [NL.mint, NL.lime], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: geo.size.width * min(1, share))
+                }
+            }
+            .frame(height: 6)
+        }
+        .padding(16)
+        .background(NL.panel)
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(NL.line))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private func topCard(_ day: NodeLink.Day) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("TOP PLAYERS TODAY").font(.caption2.weight(.bold)).tracking(2).foregroundStyle(NL.dim)
+            if top.isEmpty {
+                Text("No one has played today yet. Be the first.").font(.footnote).foregroundStyle(NL.dim)
+            }
+            ForEach(Array(top.prefix(10).enumerated()), id: \.element.id) { i, p in
+                let mine = p.address == model.address
+                HStack(spacing: 10) {
+                    Text(i < 3 ? ["🥇", "🥈", "🥉"][i] : "\(i + 1)")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(NL.dim)
+                        .frame(width: 24)
+                    Text(mine ? "You" : shortAddress(p.address))
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(mine ? NL.lime : NL.soft)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(p.points.formatted())
+                        .font(.system(.subheadline, design: .rounded).weight(.bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                }
+                .padding(.vertical, 6)
+                .padding(.horizontal, 8)
+                .background(mine ? NL.lime.opacity(0.1) : .clear)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(NL.panel)
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(NL.line))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private func historyCard(_ day: NodeLink.Day) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("YOUR POINTS → EGOC").font(.caption2.weight(.bold)).tracking(2).foregroundStyle(NL.dim)
+            let history = day.me?.history ?? []
+            if history.isEmpty {
+                Text("Your coins show up here the day after you play.").font(.footnote).foregroundStyle(NL.dim)
+            }
+            ForEach(history) { h in
+                HStack {
+                    Text(dayLabel(h.day)).font(.footnote).foregroundStyle(NL.soft)
+                    Spacer()
+                    Text("\(h.points.formatted()) pts").font(.footnote.monospacedDigit()).foregroundStyle(NL.dim)
+                    Spacer()
+                    payoutLabel(h, day)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(NL.panel)
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(NL.line))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    @ViewBuilder private func payoutLabel(_ h: NodeLink.Payout, _ day: NodeLink.Day) -> some View {
+        switch h.status {
+        case "paid":
+            Text("+\(Egoc.format(Double(h.uegoc), digits: 2)) EGOC").font(.footnote.weight(.bold)).foregroundStyle(NL.lime)
+        case "sent", "todo":
+            Text("Sending \(Egoc.format(Double(h.uegoc), digits: 2))…").font(.footnote).foregroundStyle(NL.mint)
+        case "low_balance":
+            Text("Under \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC").font(.caption).foregroundStyle(Brand.warning)
+        case "unfunded":
+            Text("Pot was empty").font(.caption).foregroundStyle(Brand.warning)
+        default:
+            Text("Share too small").font(.caption).foregroundStyle(NL.dim)
+        }
+    }
+
+    private var introOverlay: some View {
+        let steps: [(String, String)] = [
+            ("Tap a tile to turn it", "Every tap turns a tile a quarter to the right."),
+            ("Light up every computer", "Connect all computers to the glowing core. No loose cables."),
+            ("Fewer taps, more stars", "Stars and bigger boards give more points."),
+            earning
+                ? ("Points become EGOC", "At 00:00 UTC the day's pot is split between players by their points and sent to their wallets.")
+                : ("New levels every day", "Ten fresh levels each day. Come back for a streak."),
+        ]
+        return ZStack {
+            Color.black.opacity(0.7).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 14) {
+                Text("HOW TO PLAY").font(.caption2.weight(.heavy)).tracking(2.5).foregroundStyle(NL.lime.opacity(0.85))
+                Text("Node Link").font(.system(size: 26, weight: .black, design: .rounded)).foregroundStyle(.white)
+                ForEach(steps.indices, id: \.self) { i in
+                    HStack(alignment: .top, spacing: 12) {
+                        Text("\(i + 1)")
+                            .font(.system(.subheadline, design: .rounded).weight(.black))
+                            .foregroundStyle(Color(red: 0.04, green: 0.07, blue: 0.02))
+                            .frame(width: 30, height: 30)
+                            .background(NL.button)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(steps[i].0).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                            Text(steps[i].1).font(.footnote).foregroundStyle(NL.soft)
+                        }
+                    }
+                }
+                Button("Let's play") {
+                    UserDefaults.standard.set(true, forKey: "nodelink.intro")
+                    withAnimation { intro = false }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .padding(.top, 6)
+            }
+            .padding(24)
+            .background(NL.panel)
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(NL.line))
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .padding(24)
+        }
+        .transition(.opacity)
+    }
+
+    private func countdown(_ endsAt: Int64) -> String {
+        let s = max(0, Int(endsAt) - Int(now.timeIntervalSince1970))
+        return String(format: "%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+    }
+
+    private func dayLabel(_ d: Int) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "MMM d"
+        f.timeZone = TimeZone(identifier: "UTC")
+        return f.string(from: Date(timeIntervalSince1970: TimeInterval(d) * 86_400))
+    }
+
+    private func key(_ level: Int) -> String {
+        "nodelink.\(net.rawValue).\(day?.day ?? 0).\(level)"
+    }
+
+    private func localKey() -> String {
+        "nodelink.local.\(net.rawValue).\(day?.day ?? 0)"
+    }
+
+    private func loadProgress() {
+        guard let level else { return }
+        if let data = UserDefaults.standard.data(forKey: key(level.id)),
+           let p = try? JSONDecoder().decode(Progress.self, from: data),
+           p.turns.count == level.tiles.count {
+            progress = p
+        } else {
+            progress = Progress(turns: Array(repeating: 0, count: level.tiles.count), moves: [])
+        }
+        online = leaves.filter { dist.indices.contains($0) && dist[$0] >= 0 }.count
+    }
+
+    private func saveProgress() {
+        guard let level, let data = try? JSONEncoder().encode(progress) else { return }
+        UserDefaults.standard.set(data, forKey: key(level.id))
+    }
+
+    private func select(_ i: Int) {
+        guard let day, day.levels.indices.contains(i), unlocked(i) else { return }
+        withAnimation { result = nil }
+        celebrate = false
+        idx = i
+        loadProgress()
+    }
+
+    private func tap(_ i: Int) {
+        guard let level, result == nil, !solved, progress.turns.indices.contains(i) else { return }
+        progress.turns[i] += 1
+        progress.moves.append(i)
+        saveProgress()
+        Haptics.tap()
+        let nowOnline = leaves.filter { dist.indices.contains($0) && dist[$0] >= 0 }.count
+        if nowOnline > online {
+            UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.8)
+        }
+        online = nowOnline
+        if solved {
+            Haptics.success()
+            celebrate = true
+            let moves = progress.moves
+            Task {
+                try? await Task.sleep(for: .milliseconds(650))
+                celebrate = false
+                await finish(level, moves)
+            }
+        }
+    }
+
+    private func undo() {
+        guard result == nil, !solved, let last = progress.moves.last else { return }
+        progress.moves.removeLast()
+        progress.turns[last] -= 1
+        saveProgress()
+        Haptics.tap()
+    }
+
+    private func restart() {
+        guard let level else { return }
+        withAnimation { result = nil }
+        progress = Progress(turns: Array(repeating: 0, count: level.tiles.count), moves: [])
+        saveProgress()
+        online = leaves.filter { dist.indices.contains($0) && dist[$0] >= 0 }.count
+    }
+
+    private func finish(_ level: NodeLink.Level, _ moves: [Int]) async {
+        guard let day else { return }
+        let stars = NodeLink.stars(taps: moves.count, par: level.par)
+        local[level.id] = max(local[level.id] ?? 0, stars)
+        if let data = try? JSONEncoder().encode(local) {
+            UserDefaults.standard.set(data, forKey: localKey())
+        }
+        if !paying {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
+                result = GameResult(level: level.id, stars: stars, points: NodeLink.points(level, stars: stars, bonusPct: 0), improved: true, practice: true)
+            }
+            return
+        }
+        sending = true
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
+            result = GameResult(level: level.id, stars: stars, points: 0, improved: false, practice: false)
+        }
+        do {
+            let r = try await NodeLink.solve(net: net, address: model.address, day: day.day, level: level.id, moves: moves)
+            self.day?.me = r.me
+            sending = false
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+                result = GameResult(level: level.id, stars: r.stars, points: r.points, improved: r.improved, practice: false, me: r.me)
+            }
+            await loadTop()
+        } catch NodeLink.Failure.offline {
+            model.nodeLinkPending.add(.init(net: net.rawValue, day: day.day, level: level.id, moves: moves))
+            sending = false
+            result?.error = "No connection. Your solve is saved and is sent when the connection is back."
+        } catch {
+            sending = false
+            result?.error = error.localizedDescription
+        }
+    }
+
+    private func load() async {
+        await flushPending()
+        do {
+            let d = try await NodeLink.day(net: net, address: model.address)
+            let newDay = d.day != day?.day
+            day = d
+            problem = nil
+            if let data = UserDefaults.standard.data(forKey: localKey()),
+               let saved = try? JSONDecoder().decode([Int: Int].self, from: data) {
+                local = saved
+            } else {
+                local = [:]
+            }
+            if newDay {
+                let done = Set((d.me?.levels.keys ?? [:].keys).compactMap(Int.init))
+                idx = d.levels.firstIndex { !done.contains($0.id) && (local[$0.id] ?? 0) == 0 } ?? max(0, d.levels.count - 1)
+                result = nil
+                loadProgress()
+            }
+        } catch {
+            problem = error.localizedDescription
+        }
+        await loadTop()
+    }
+
+    private func loadTop() async {
+        guard paying else { return }
+        if let t = try? await NodeLink.top(net: net) { top = t.top }
+    }
+
+    private func flushPending() async {
+        guard earning else { return }
+        let list = model.nodeLinkPending.all()
+        guard !list.isEmpty else { return }
+        var left: [NodeLinkPending.Item] = []
+        for p in list {
+            guard let chain = EgoChain(rawValue: p.net) else { continue }
+            do {
+                _ = try await NodeLink.solve(net: chain, address: model.address, day: p.day, level: p.level, moves: p.moves)
+            } catch NodeLink.Failure.offline {
+                left.append(p)
+            } catch {}
+        }
+        model.nodeLinkPending.replace(left)
+    }
+}

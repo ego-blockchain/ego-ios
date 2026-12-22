@@ -78,6 +78,7 @@ final class AppModel: ObservableObject {
     private let snapshotURL: URL
     private let kindHistoryURL: URL
     let buyBook: BuyBook
+    let nodeLinkPending: NodeLinkPending
     private var flushing = false
     private var flushLoop: Task<Void, Never>?
 
@@ -89,6 +90,7 @@ final class AppModel: ObservableObject {
         snapshotURL = support.appendingPathComponent("wallet-snapshot.json")
         kindHistoryURL = support.appendingPathComponent("history-by-kind.json")
         buyBook = BuyBook(url: support.appendingPathComponent("buys.json"))
+        nodeLinkPending = NodeLinkPending(url: support.appendingPathComponent("nodelink-pending.json"))
         nearby = LocalGatewayBrowser { gateways in
             Task { await directory.setLocal(gateways) }
         }

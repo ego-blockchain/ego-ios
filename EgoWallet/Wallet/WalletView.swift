@@ -21,6 +21,7 @@ struct WalletView: View {
                         QueuedPaymentsCard()
                     }
                     EarningsCard()
+                    NodeLinkCard()
                     #if !APP_STORE
                     BuyCard()
                     #endif
@@ -886,4 +887,5 @@ struct WavingBuddy: View {
 /// Pages the Wallet screen opens.
 enum WalletPage: Hashable {
     case earnings
+    case game
 }
