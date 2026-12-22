@@ -109,9 +109,15 @@ final class HopEngine: NSObject, ObservableObject {
             targetX = nil
             return
         }
-        let a = anchor ?? (finger, game.x)
+        // The ball moves twice as far as the finger, so a short drag crosses the board.
+        let gain = 2.0
+        var a = anchor ?? (finger, game.x)
+        let wanted = a.ball + (finger - a.finger) * gain
+        let edge = max(0, min(BlockHop.width, wanted))
+        // Past an edge, the anchor follows the finger, so coming back moves the ball at once.
+        if edge != wanted { a.ball = edge - (finger - a.finger) * gain }
         anchor = a
-        targetX = max(0, min(BlockHop.width, a.ball + (finger - a.finger)))
+        targetX = edge
     }
 
     func pause() {
@@ -151,6 +157,10 @@ final class HopEngine: NSObject, ObservableObject {
             case .bounce:
                 bump.impactOccurred(intensity: 0.55)
             case .crumble:
+                Haptics.firm()
+            case .star:
+                Haptics.success()
+            case .shieldHit:
                 Haptics.firm()
             case .died:
                 Haptics.warning()
@@ -281,6 +291,18 @@ struct BlockHopView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
+            if engine.game.shielded {
+                let left = engine.game.shieldLeft
+                Label("Shield \(Int(left.rounded(.up)))s", systemImage: "star.fill")
+                    .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                    .monospacedDigit()
+                    .foregroundStyle(NL.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(NL.gold.opacity(left < 1.5 && Int(left * 6) % 2 == 0 ? 0.55 : 1), in: Capsule())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+            }
             Spacer()
         }
         .allowsHitTesting(engine.phase == .playing)
@@ -296,6 +318,7 @@ struct BlockHopView: View {
                 rule("arrow.up.to.line", Brand.coral, "The red line rises and takes the blocks below it. Keep climbing.")
                 rule("exclamationmark.triangle.fill", Brand.coral, "Spikes and spiked bars smash the ball.")
                 rule("square.dashed", NL.gold, "Gold blocks give one bounce, then break.")
+                rule("star.fill", NL.gold, "Catch a star: for 6 seconds spikes and bars can't hurt the ball, and bars it hits break.")
             }
             playButton("Play")
         }
@@ -445,6 +468,18 @@ private struct HopCanvas: View {
                 ctx.fill(spikes(from: px(bar.x0), to: px(bar.x1), at: y + h / 2, up: false, s: s), with: .color(Brand.coral))
             }
 
+            // Stars.
+            for star in game.stars {
+                let c = CGPoint(x: px(star.x), y: py(star.y))
+                guard c.y > -30, c.y < size.height + 30 else { continue }
+                let pulse = 1 + 0.12 * CGFloat(sin(game.time * 5 + Double(star.id)))
+                let r = CGFloat(BlockHop.starRadius) * s * pulse
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - r * 2, y: c.y - r * 2, width: r * 4, height: r * 4)),
+                         with: .radialGradient(Gradient(colors: [NL.gold.opacity(0.45), .clear]), center: c, startRadius: 0, endRadius: r * 2))
+                ctx.fill(starShape(center: c, radius: r, turn: game.time * 0.8), with: .color(NL.gold))
+                ctx.fill(starShape(center: c, radius: r * 0.45, turn: game.time * 0.8), with: .color(.white.opacity(0.7)))
+            }
+
             // Blocks.
             for b in game.blocks {
                 var top = py(b.y)
@@ -480,6 +515,17 @@ private struct HopCanvas: View {
             // The ball.
             let c = CGPoint(x: px(game.x), y: py(game.y))
             let r = CGFloat(BlockHop.ballRadius) * s
+            if game.shielded {
+                let left = game.shieldLeft
+                let on = left > 1.5 || Int(left * 8) % 2 == 0
+                let ring = r * 1.75
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - ring * 1.4, y: c.y - ring * 1.4, width: ring * 2.8, height: ring * 2.8)),
+                         with: .radialGradient(Gradient(colors: [NL.gold.opacity(on ? 0.4 : 0.15), .clear]), center: c, startRadius: r, endRadius: ring * 1.4))
+                var arc = Path()
+                arc.addArc(center: c, radius: ring, startAngle: .degrees(-90),
+                           endAngle: .degrees(-90 + 360 * left / BlockHop.shieldTime), clockwise: false)
+                ctx.stroke(arc, with: .color(NL.gold.opacity(on ? 1 : 0.35)), style: StrokeStyle(lineWidth: 3 * s, lineCap: .round))
+            }
             ctx.fill(Path(ellipseIn: CGRect(x: c.x - r * 1.9, y: c.y - r * 1.9, width: r * 3.8, height: r * 3.8)),
                      with: .radialGradient(Gradient(colors: [NL.lime.opacity(0.35), .clear]), center: c, startRadius: r * 0.6, endRadius: r * 1.9))
             ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
@@ -487,6 +533,18 @@ private struct HopCanvas: View {
                                            center: CGPoint(x: c.x - r * 0.35, y: c.y - r * 0.35), startRadius: 0, endRadius: r * 1.4))
         }
         .allowsHitTesting(false)
+    }
+
+    private func starShape(center c: CGPoint, radius r: CGFloat, turn: Double) -> Path {
+        var path = Path()
+        for i in 0..<10 {
+            let angle = Double(i) * .pi / 5 - .pi / 2 + turn
+            let d = i % 2 == 0 ? r : r * 0.45
+            let p = CGPoint(x: c.x + CGFloat(cos(angle)) * d, y: c.y + CGFloat(sin(angle)) * d)
+            if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+        }
+        path.closeSubpath()
+        return path
     }
 
     /// A row of spikes along a line, pointing up or down.

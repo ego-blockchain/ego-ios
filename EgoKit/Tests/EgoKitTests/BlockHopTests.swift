@@ -133,6 +133,85 @@ final class BlockHopTests: XCTestCase {
         }
     }
 
+    func testStarsTurnUpOnTheWay() {
+        for seed in 1...10 as ClosedRange<UInt64> {
+            let g = world(seed)
+            XCTAssertFalse(g.stars.isEmpty, "seed \(seed)")
+            let ys = g.stars.map(\.y).sorted()
+            for (a, b) in zip(ys, ys.dropFirst()) { XCTAssertGreaterThan(b - a, 600) }
+        }
+    }
+
+    /// The ball dropping onto a block that is spiked all along, with nothing else around.
+    private func spikedDrop(shielded: Bool) -> (BlockHop, [BlockHop.Event]) {
+        var g = BlockHop(seed: 1)
+        g.blocks = [BlockHop.Block(id: 900, x: 180, y: 100, w: 100, kind: .plain, vx: 0, spikes: 0...100)]
+        g.bars = []
+        g.stars = []
+        g.x = 180
+        g.y = 160
+        g.vy = 0
+        if shielded { g.shield(for: BlockHop.shieldTime) }
+        var events: [BlockHop.Event] = []
+        for _ in 0..<30 { events += g.step(dt: 1.0 / 60, targetX: nil, viewHeight: view) }
+        return (g, events)
+    }
+
+    func testSpikesSmashTheBall() {
+        let (g, events) = spikedDrop(shielded: false)
+        XCTAssertEqual(g.death, .spikes)
+        XCTAssertTrue(events.contains(.died(.spikes)))
+    }
+
+    func testAShieldedBallBouncesOffSpikes() {
+        let (g, events) = spikedDrop(shielded: true)
+        XCTAssertTrue(g.alive)
+        XCTAssertTrue(events.contains(.shieldHit))
+        XCTAssertTrue(events.contains(.bounce))
+    }
+
+    private func barDrop(shielded: Bool) -> (BlockHop, [BlockHop.Event]) {
+        var g = BlockHop(seed: 1)
+        g.blocks = []
+        g.bars = [BlockHop.Bar(id: 901, x0: 150, x1: 210, y: 130)]
+        g.stars = []
+        g.x = 180
+        g.y = 160
+        g.vy = 0
+        if shielded { g.shield(for: BlockHop.shieldTime) }
+        var events: [BlockHop.Event] = []
+        for _ in 0..<12 { events += g.step(dt: 1.0 / 60, targetX: nil, viewHeight: view) }
+        return (g, events)
+    }
+
+    func testABarSmashesTheBall() {
+        XCTAssertEqual(barDrop(shielded: false).0.death, .bar)
+    }
+
+    func testAShieldedBallBreaksTheBar() {
+        let (g, events) = barDrop(shielded: true)
+        XCTAssertNotEqual(g.death, .bar)
+        XCTAssertTrue(events.contains(.shieldHit))
+    }
+
+    func testCatchingAStarShields() {
+        var g = BlockHop(seed: 1)
+        g.stars = [BlockHop.Star(id: 902, x: g.x, y: g.y + 40)]
+        var events: [BlockHop.Event] = []
+        for _ in 0..<10 { events += g.step(dt: 1.0 / 60, targetX: nil, viewHeight: view) }
+        XCTAssertTrue(events.contains(.star))
+        XCTAssertTrue(g.shielded)
+        XCTAssertTrue(g.stars.isEmpty)
+    }
+
+    func testTheShieldRunsOut() {
+        var g = BlockHop(seed: 1)
+        g.shield(for: 1)
+        XCTAssertTrue(g.shielded)
+        for _ in 0..<70 { g.step(dt: 1.0 / 60, targetX: BlockHop.width / 2, viewHeight: view) }
+        XCTAssertFalse(g.shielded)
+    }
+
     func testTheRedLineRisesFasterHigherUp() {
         XCTAssertLessThan(BlockHop.riseSpeed(at: 0), BlockHop.riseSpeed(at: 3_000))
         XCTAssertEqual(BlockHop.riseSpeed(at: 1_000_000), 170)

@@ -12,7 +12,7 @@ public struct BlockHop: Sendable {
     public static let gravity: Double = 1_900
     /// Speed after a bounce: the ball rises about 232 above the block.
     public static let bounceSpeed: Double = 940
-    public static let maxSpeedX: Double = 340
+    public static let maxSpeedX: Double = 470
     public static let blockHeight: Double = 12
     public static let barHeight: Double = 6
     /// The red line waits this long before it starts to rise.
@@ -23,6 +23,9 @@ public struct BlockHop: Sendable {
     public static let unitsPerMetre: Double = 30
     /// How long a block below the ball takes to fade away.
     public static let fadeTime: Double = 0.45
+    /// How long a star keeps spikes and bars from hurting the ball.
+    public static let shieldTime: Double = 6
+    public static let starRadius: Double = 13
 
     public enum Kind: Equatable, Sendable {
         case plain
@@ -60,6 +63,13 @@ public struct BlockHop: Sendable {
         public var fading: Double? = nil
     }
 
+    /// A star: catching it shields the ball for a while.
+    public struct Star: Equatable, Sendable, Identifiable {
+        public let id: Int
+        public let x: Double
+        public let y: Double
+    }
+
     public enum Death: Equatable, Sendable {
         case fell
         case spikes
@@ -69,15 +79,24 @@ public struct BlockHop: Sendable {
     public enum Event: Equatable, Sendable {
         case bounce
         case crumble
+        case star
+        /// Spikes or a bar hit the ball while it was shielded.
+        case shieldHit
         case died(Death)
     }
 
-    public private(set) var x: Double
-    public private(set) var y: Double
-    public private(set) var vx: Double = 0
-    public private(set) var vy: Double = BlockHop.bounceSpeed
-    public private(set) var blocks: [Block] = []
-    public private(set) var bars: [Bar] = []
+    public internal(set) var x: Double
+    public internal(set) var y: Double
+    public internal(set) var vx: Double = 0
+    public internal(set) var vy: Double = BlockHop.bounceSpeed
+    public internal(set) var blocks: [Block] = []
+    public internal(set) var bars: [Bar] = []
+    public internal(set) var stars: [Star] = []
+    /// Until when, in game time, spikes and bars can't hurt the ball.
+    public private(set) var shieldUntil: Double = 0
+    public var shielded: Bool { time < shieldUntil }
+    /// Seconds of shield left.
+    public var shieldLeft: Double { max(0, shieldUntil - time) }
     /// The rising red line.
     public private(set) var floor: Double = -80
     /// The bottom of the view. It only moves up.
@@ -95,6 +114,7 @@ public struct BlockHop: Sendable {
     private var frontier: Double
     private var nextId = 0
     private var lastBlock: Block?
+    private var lastStar = -Double.infinity
 
     public init(seed: UInt64) {
         rng = SplitMix64(seed: seed)
@@ -146,6 +166,7 @@ public struct BlockHop: Sendable {
         let bottom = max(floor, camera)
         blocks.removeAll { $0.y < bottom - 20 || $0.fading.map { time - $0 > Self.fadeTime } == true }
         bars.removeAll { $0.y < bottom - 20 || $0.fading.map { time - $0 > Self.fadeTime } == true }
+        stars.removeAll { $0.y < bottom - 20 }
         if y < bottom - Self.ballRadius {
             death = .fell
             events.append(.died(.fell))
@@ -182,8 +203,12 @@ public struct BlockHop: Sendable {
             if let spikes = b.spikes {
                 let at = x - b.left
                 if at >= spikes.lowerBound - r * 0.4 && at <= spikes.upperBound + r * 0.4 {
-                    death = .spikes
-                    return [.died(.spikes)]
+                    if shielded {
+                        events.append(.shieldHit)
+                    } else {
+                        death = .spikes
+                        return [.died(.spikes)]
+                    }
                 }
             }
             y = b.y + r
@@ -202,12 +227,26 @@ public struct BlockHop: Sendable {
                 bars[j].fading = time
             }
         }
-        for bar in bars where bar.fading == nil && hits(bar) {
-            death = .bar
-            return events + [.died(.bar)]
+        for i in bars.indices where bars[i].fading == nil && hits(bars[i]) {
+            if shielded {
+                bars[i].fading = time
+                events.append(.shieldHit)
+            } else {
+                death = .bar
+                return events + [.died(.bar)]
+            }
+        }
+        if let i = stars.firstIndex(where: { hypot($0.x - x, $0.y - y) < r + Self.starRadius }) {
+            stars.remove(at: i)
+            shield(for: Self.shieldTime)
+            events.append(.star)
         }
         best = max(best, y)
         return events
+    }
+
+    mutating func shield(for seconds: Double) {
+        shieldUntil = max(shieldUntil, time) + seconds
     }
 
     private func hits(_ bar: Bar) -> Bool {
@@ -249,6 +288,11 @@ public struct BlockHop: Sendable {
             blocks.append(block)
             lastBlock = block
             frontier = y
+            if height > 400, height - lastStar > 700, rng.double(in: 0...1) < 0.09 {
+                stars.append(Star(id: nextId, x: x, y: y + 75))
+                nextId += 1
+                lastStar = height
+            }
         }
     }
 
