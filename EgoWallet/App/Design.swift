@@ -845,6 +845,11 @@ private struct RoomForBar: ViewModifier {
 extension View {
     /// Keeps an opened page's first card clear of the top bar, inside the tabs too.
     func roomForBar() -> some View { modifier(RoomForBar()) }
+
+    /// The same, only when `on`: a main tab draws its own title and needs no room for a bar.
+    @ViewBuilder func roomForBar(_ on: Bool) -> some View {
+        if on { modifier(RoomForBar()) } else { self }
+    }
 }
 
 /// Closes the keyboard when a tap lands anywhere but a text field. Number pads have no

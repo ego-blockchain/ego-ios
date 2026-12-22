@@ -23,6 +23,7 @@ struct SettingsView: View {
                         VStack(spacing: 10) {
                             link(GovernancePage(), "building.columns.fill", Brand.lime, "Governance", "Vote on proposals and create your own")
                             link(StakingPage(), "lock.circle.fill", Brand.mint, "Staking", "Lock EGOC to secure the network and to vote")
+                            link(MarketPage(), "arrow.left.arrow.right.circle.fill", Brand.amber, "Market", "P2P Trade: buy and sell EGOC with other people")
                         }
                         walletCard
                         BundleCard()

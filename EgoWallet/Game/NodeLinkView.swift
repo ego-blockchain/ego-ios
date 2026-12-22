@@ -268,48 +268,9 @@ private struct Progress: Codable {
     var moves: [Int]
 }
 
-struct NodeLinkCard: View {
-    var body: some View {
-        NavigationLink(value: WalletPage.game) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle().fill(NL.lime.opacity(0.16))
-                    Image(systemName: "point.3.connected.trianglepath.dotted")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(NL.lime)
-                }
-                .frame(width: 34, height: 34)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Node Link")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Brand.text)
-                    #if APP_STORE
-                    Text("A daily puzzle: connect every computer")
-                        .font(.caption)
-                        .foregroundStyle(Brand.muted)
-                    #else
-                    Text("Daily puzzle · points turn into EGOC")
-                        .font(.caption)
-                        .foregroundStyle(Brand.muted)
-                    #endif
-                }
-                Spacer()
-                Text("Play")
-                    .font(.caption.weight(.heavy))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(NL.button)
-                    .foregroundStyle(Color(red: 0.04, green: 0.07, blue: 0.02))
-                    .clipShape(Capsule())
-            }
-            .card()
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 struct NodeLinkView: View {
+    /// Shown as a main tab: draws its own title, with the trophy button beside it.
+    var inTab = false
     @EnvironmentObject private var model: AppModel
     @State private var day: NodeLink.Day?
     @State private var top: [NodeLink.Ranked] = []
@@ -369,8 +330,24 @@ struct NodeLinkView: View {
         i == 0 || stars(of: i - 1) > 0
     }
 
+    private var trophyButton: some View {
+        Button {
+            Haptics.tap()
+            showPot = true
+        } label: {
+            Image(systemName: "trophy.fill").foregroundStyle(NL.lime)
+        }
+        .accessibilityLabel("Pot, top players and history")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if inTab {
+                PageTitle(title: "Node Link") {
+                    if paying { trophyButton }
+                }
+                .padding(.horizontal, 8)
+            }
             if let day {
                 header(day)
                 levelStrip(day)
@@ -403,18 +380,10 @@ struct NodeLinkView: View {
         .padding(.top, 4)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .roomForBar()
+        .roomForBar(!inTab)
         .toolbar {
-            if paying {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Haptics.tap()
-                        showPot = true
-                    } label: {
-                        Image(systemName: "trophy.fill").foregroundStyle(NL.lime)
-                    }
-                    .accessibilityLabel("Pot, top players and history")
-                }
+            if paying && !inTab {
+                ToolbarItem(placement: .topBarTrailing) { trophyButton }
             }
         }
         .sheet(isPresented: $showPot) { potSheet }

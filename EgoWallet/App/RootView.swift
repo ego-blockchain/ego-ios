@@ -53,7 +53,7 @@ struct RootView: View {
 }
 
 enum MainTab: Int, CaseIterable {
-    case wallet, storage, explorer, chat, market, settings
+    case wallet, storage, explorer, chat, game, settings
 
     var title: String {
         switch self {
@@ -61,7 +61,7 @@ enum MainTab: Int, CaseIterable {
         case .storage: "Storage"
         case .explorer: "Explorer"
         case .chat: "Chat"
-        case .market: "Market"
+        case .game: "Game"
         case .settings: "Settings"
         }
     }
@@ -72,7 +72,7 @@ enum MainTab: Int, CaseIterable {
         case .storage: "externaldrive.fill.badge.icloud"
         case .explorer: "globe"
         case .chat: "bubble.left.and.bubble.right.fill"
-        case .market: "arrow.left.arrow.right.circle.fill"
+        case .game: "gamecontroller.fill"
         case .settings: "gearshape.fill"
         }
     }
@@ -84,7 +84,7 @@ enum MainTab: Int, CaseIterable {
         case .storage: Brand.mint
         case .explorer: Brand.coral
         case .chat: Brand.violet
-        case .market: Brand.amber
+        case .game: Brand.lime
         case .settings: Brand.sky
         }
     }
@@ -125,7 +125,7 @@ struct MainTabs: View {
         case .storage: StorageView()
         case .explorer: ExplorerView()
         case .chat: MessengerView()
-        case .market: MarketView()
+        case .game: NodeLinkView(inTab: true)
         case .settings: SettingsView()
         }
     }
@@ -160,9 +160,9 @@ struct MainTabs: View {
             .navigationDestination(for: WalletPage.self) { page in
                 switch page {
                 case .earnings: EarningsView()
-                case .game: NodeLinkView()
                 }
             }
+            .navigationDestination(for: MarketPage.self) { _ in MarketView() }
             .navigationDestination(for: MessengerPage.self) { page in MessengerPageView(page: page) }
             .navigationDestination(for: StakingPage.self) { _ in StakingView() }
             .navigationDestination(for: GovernancePage.self) { _ in GovernanceView() }

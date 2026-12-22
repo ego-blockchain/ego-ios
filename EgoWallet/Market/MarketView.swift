@@ -3,6 +3,9 @@ import SwiftUI
 
 /// Ego Desktop's P2P Trade page: the same assets, filters, prices and limits.
 /// Trading itself still happens in Ego Desktop.
+/// Market opens from Settings, under Staking.
+struct MarketPage: Hashable {}
+
 struct MarketView: View {
     @EnvironmentObject private var app: AppModel
     @AppStorage("market.fiat") private var fiat = "USD"
@@ -81,8 +84,8 @@ struct MarketView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .refreshable { await load() }
+                .roomForBar()
             }
-            .toolbar(.hidden, for: .navigationBar)
             .sheet(item: $posting, onDismiss: { Task { await load() } }) { side in
                 NavigationStack { PostOfferView(egocUsd: egocUsd, side: side) }
                     .presentationBackground(Brand.ink)
