@@ -52,6 +52,27 @@ final class NodeLinkTests: XCTestCase {
         XCTAssertEqual(day.me?.history.last?.status, "low_balance")
         XCTAssertNil(day.me?.history.last?.hash)
         XCTAssertEqual(day.potUegoc, 1_000_000_000)
+        XCTAssertFalse(day.instant)
+        XCTAssertEqual(day.me?.earned, 416_666_666)
+    }
+
+    func testCoinsPaidPerLevelDecode() throws {
+        let dayJson = #"{"net":"testnet","mode":"instant","open":true,"opens_at":0,"day":20000,"ends_at":1728086400,"game_wallet":"egot1x","pot_uegoc":1000000000,"left_uegoc":990400000,"cap_uegoc":50000000,"points_per_egoc":100,"min_balance_uegoc":100000000,"players":1,"total_points":960,"levels":[],"me":{"address":"egot1a","points":960,"streak":0,"bonus_pct":0,"est_uegoc":9600000,"earned_uegoc":9600000,"cap_left_uegoc":40400000,"levels":{},"history":[{"day":20000,"level":3,"points":360,"uegoc":3600000,"status":"sent","hash":"0xcd"},{"day":20000,"level":0,"points":240,"uegoc":2400000,"status":"paid","hash":"0xab"}]}}"#
+        let day = try JSONDecoder().decode(NodeLink.Day.self, from: Data(dayJson.utf8))
+        XCTAssertTrue(day.instant)
+        XCTAssertEqual(day.leftUegoc, 990_400_000)
+        XCTAssertEqual(day.pointsPerEgoc, 100)
+        XCTAssertEqual(day.me?.earned, 9_600_000)
+        XCTAssertEqual(day.me?.capLeftUegoc, 40_400_000)
+        XCTAssertEqual(day.me?.history.first?.level, 3)
+        XCTAssertNotEqual(day.me?.history.first?.id, day.me?.history.last?.id)
+        let solveJson = #"{"solved":true,"taps":30,"par":23,"stars":3,"points":240,"improved":true,"payout":{"uegoc":2400000,"status":"queued"},"coins":null,"me":{"address":"egot1a","points":240,"streak":0,"bonus_pct":0,"est_uegoc":2400000,"earned_uegoc":2400000,"cap_left_uegoc":47600000,"levels":{},"history":[]}}"#
+        let solve = try JSONDecoder().decode(NodeLink.Solve.self, from: Data(solveJson.utf8))
+        XCTAssertEqual(solve.payout, NodeLink.Granted(uegoc: 2_400_000, status: "queued"))
+        XCTAssertNil(solve.coins)
+        let capped = try JSONDecoder().decode(NodeLink.Solve.self, from: Data(solveJson.replacingOccurrences(of: #""payout":{"uegoc":2400000,"status":"queued"},"coins":null"#, with: #""payout":null,"coins":"cap_reached""#).utf8))
+        XCTAssertNil(capped.payout)
+        XCTAssertEqual(capped.coins, "cap_reached")
     }
 
     func testAServerErrorIsShownAsItsMessage() {

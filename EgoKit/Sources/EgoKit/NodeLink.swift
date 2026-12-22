@@ -27,11 +27,17 @@ public enum NodeLink {
 
     public struct Payout: Codable, Equatable, Sendable, Identifiable {
         public let day: Int
+        public let level: Int?
         public let points: Int
         public let uegoc: UInt64
         public let status: String
         public let hash: String?
-        public var id: Int { day }
+        public var id: String { "\(day)-\(level ?? -1)-\(points)-\(uegoc)-\(hash ?? status)" }
+    }
+
+    public struct Granted: Codable, Equatable, Sendable {
+        public let uegoc: UInt64
+        public let status: String
     }
 
     public struct Me: Codable, Equatable, Sendable {
@@ -40,13 +46,19 @@ public enum NodeLink {
         public let streak: Int
         public let bonusPct: Int
         public let estUegoc: UInt64
+        public let earnedUegoc: UInt64?
+        public let capLeftUegoc: UInt64?
         public let levels: [String: Score]
         public let history: [Payout]
+
+        public var earned: UInt64 { earnedUegoc ?? estUegoc }
 
         enum CodingKeys: String, CodingKey {
             case address, points, streak, levels, history
             case bonusPct = "bonus_pct"
             case estUegoc = "est_uegoc"
+            case earnedUegoc = "earned_uegoc"
+            case capLeftUegoc = "cap_left_uegoc"
         }
     }
 
@@ -62,14 +74,21 @@ public enum NodeLink {
         public let totalPoints: Int
         public let levels: [Level]
         public var me: Me?
+        public let mode: String?
+        public let leftUegoc: UInt64?
+        public let pointsPerEgoc: Int?
+
+        public var instant: Bool { mode == "instant" }
 
         enum CodingKeys: String, CodingKey {
-            case net, open, day, players, levels, me
+            case net, open, day, players, levels, me, mode
             case endsAt = "ends_at"
             case potUegoc = "pot_uegoc"
             case capUegoc = "cap_uegoc"
             case minBalanceUegoc = "min_balance_uegoc"
             case totalPoints = "total_points"
+            case leftUegoc = "left_uegoc"
+            case pointsPerEgoc = "points_per_egoc"
         }
     }
 
@@ -80,6 +99,8 @@ public enum NodeLink {
         public let points: Int
         public let improved: Bool
         public let me: Me
+        public let payout: Granted?
+        public let coins: String?
     }
 
     public struct Ranked: Codable, Equatable, Sendable, Identifiable {

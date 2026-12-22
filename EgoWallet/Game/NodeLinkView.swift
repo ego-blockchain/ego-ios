@@ -259,6 +259,8 @@ private struct GameResult: Equatable {
     let practice: Bool
     var me: NodeLink.Me?
     var error: String?
+    var coins: UInt64?
+    var coinNote: String?
 }
 
 private struct Progress: Codable {
@@ -465,7 +467,7 @@ struct NodeLinkView: View {
                 Button { showPot = true } label: {
                     HStack(spacing: 10) {
                         chip("\(me.points.formatted()) pts", .white)
-                        chip("≈ \(Egoc.format(Double(me.estUegoc), digits: 2)) EGOC", NL.lime)
+                        chip("+\(Egoc.format(Double(me.earned), digits: 2)) EGOC today", NL.lime)
                         chip("🔥 \(me.streak)d +\(me.bonusPct)%", .white)
                         Spacer(minLength: 0)
                     }
@@ -707,10 +709,26 @@ struct NodeLinkView: View {
                 Text(r.practice ? "practice points" : r.improved ? "points · new best" : "points · your best here is higher")
                     .font(.caption)
                     .foregroundStyle(NL.soft)
+                if let coins = r.coins, coins > 0 {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.down.circle.fill")
+                        Text("+\(Egoc.format(Double(coins), digits: 2)) EGOC to your wallet")
+                    }
+                    .font(.system(.subheadline, design: .rounded).weight(.heavy))
+                    .foregroundStyle(Color(red: 0.04, green: 0.07, blue: 0.02))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(NL.button)
+                    .clipShape(Capsule())
+                    .shadow(color: NL.lime.opacity(0.5), radius: 10)
+                }
+                if let note = r.coinNote {
+                    Text(note).font(.caption).foregroundStyle(Brand.warning).multilineTextAlignment(.center)
+                }
                 if let me = r.me {
                     HStack(spacing: 8) {
                         stat("Today", "\(me.points.formatted()) pts", .white)
-                        stat("Your share", "≈ \(Egoc.format(Double(me.estUegoc), digits: 2)) EGOC", NL.lime)
+                        stat("Earned today", "\(Egoc.format(Double(me.earned), digits: 2)) EGOC", NL.lime)
                     }
                 }
             }
@@ -742,23 +760,24 @@ struct NodeLinkView: View {
     }
 
     private func potCard(_ day: NodeLink.Day) -> some View {
-        let share = day.totalPoints > 0 ? Double(day.me?.points ?? 0) / Double(day.totalPoints) : 0
+        let earned = day.me?.earned ?? 0
+        let share = day.capUegoc > 0 ? Double(earned) / Double(day.capUegoc) : 0
         return VStack(alignment: .leading, spacing: 10) {
-            Text("TODAY'S POT").font(.caption2.weight(.bold)).tracking(2).foregroundStyle(NL.dim)
+            Text("COINS LEFT TODAY").font(.caption2.weight(.bold)).tracking(2).foregroundStyle(NL.dim)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(Egoc.format(Double(day.potUegoc), digits: 0))
+                Text(Egoc.format(Double(day.leftUegoc ?? day.potUegoc), digits: 0))
                     .font(.system(size: 32, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
-                Text("EGOC").font(.headline.weight(.heavy)).foregroundStyle(NL.lime)
+                Text("of \(Egoc.format(Double(day.potUegoc), digits: 0)) EGOC").font(.headline.weight(.heavy)).foregroundStyle(NL.lime)
             }
-            Text("Split by points at 00:00 UTC · max \(Egoc.format(Double(day.capUegoc), digits: 0)) EGOC per wallet")
+            Text("\(day.pointsPerEgoc ?? 100) points = 1 EGOC, sent after every win · max \(Egoc.format(Double(day.capUegoc), digits: 0)) EGOC per wallet a day · new coins at 00:00 UTC")
                 .font(.caption)
                 .foregroundStyle(NL.dim)
             HStack(spacing: 8) {
                 stat("Players", "\(day.players)", .white)
                 stat("All points", day.totalPoints.formatted(), .white)
             }
-            Text("Your part of today's points").font(.caption2).foregroundStyle(NL.dim)
+            Text("You earned \(Egoc.format(Double(earned), digits: 2)) of \(Egoc.format(Double(day.capUegoc), digits: 0)) EGOC today").font(.caption2).foregroundStyle(NL.dim)
             GeometryReader { geo in
                 Capsule().fill(NL.line).overlay(alignment: .leading) {
                     Capsule().fill(LinearGradient(colors: [NL.mint, NL.lime], startPoint: .leading, endPoint: .trailing))
@@ -810,14 +829,14 @@ struct NodeLinkView: View {
 
     private func historyCard(_ day: NodeLink.Day) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("YOUR POINTS → EGOC").font(.caption2.weight(.bold)).tracking(2).foregroundStyle(NL.dim)
+            Text("YOUR COINS").font(.caption2.weight(.bold)).tracking(2).foregroundStyle(NL.dim)
             let history = day.me?.history ?? []
             if history.isEmpty {
-                Text("Your coins show up here the day after you play.").font(.footnote).foregroundStyle(NL.dim)
+                Text("Win a level and its coins reach your wallet in seconds.").font(.footnote).foregroundStyle(NL.dim)
             }
             ForEach(history) { h in
                 HStack {
-                    Text(dayLabel(h.day)).font(.footnote).foregroundStyle(NL.soft)
+                    Text(h.level.map { "Level \($0 + 1) · \(dayLabel(h.day))" } ?? dayLabel(h.day)).font(.footnote).foregroundStyle(NL.soft)
                     Spacer()
                     Text("\(h.points.formatted()) pts").font(.footnote.monospacedDigit()).foregroundStyle(NL.dim)
                     Spacer()
@@ -836,12 +855,12 @@ struct NodeLinkView: View {
         switch h.status {
         case "paid":
             Text("+\(Egoc.format(Double(h.uegoc), digits: 2)) EGOC").font(.footnote.weight(.bold)).foregroundStyle(NL.lime)
-        case "sent", "todo":
+        case "sent", "todo", "queued":
             Text("Sending \(Egoc.format(Double(h.uegoc), digits: 2))…").font(.footnote).foregroundStyle(NL.mint)
         case "low_balance":
             Text("Under \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC").font(.caption).foregroundStyle(Brand.warning)
         case "unfunded":
-            Text("Pot was empty").font(.caption).foregroundStyle(Brand.warning)
+            Text("Game wallet empty").font(.caption).foregroundStyle(Brand.warning)
         default:
             Text("Share too small").font(.caption).foregroundStyle(NL.dim)
         }
@@ -853,7 +872,7 @@ struct NodeLinkView: View {
             ("Light up every computer", "Connect all computers to the glowing core. No loose cables."),
             ("Fewer taps, more stars", "Stars and bigger boards give more points."),
             earning
-                ? ("Points become EGOC", "At 00:00 UTC the day's pot is split between players by their points and sent to their wallets.")
+                ? ("Every win pays EGOC", "100 points = 1 EGOC. The coins reach your wallet seconds after you finish a level.")
                 : ("New levels every day", "Ten fresh levels each day. Come back for a streak."),
         ]
         return ZStack {
@@ -996,10 +1015,30 @@ struct NodeLinkView: View {
             let r = try await NodeLink.solve(net: net, address: model.address, day: day.day, level: level.id, moves: moves)
             self.day?.me = r.me
             sending = false
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
-                result = GameResult(level: level.id, stars: r.stars, points: r.points, improved: r.improved, practice: false, me: r.me)
+            let coins = r.payout?.uegoc
+            var note: String?
+            switch r.coins {
+            case "cap_reached": note = "You reached today's coin limit. Points still count for the top list."
+            case "pot_empty": note = "Today's coins are all given out. New coins at 00:00 UTC."
+            default:
+                if coins != nil, let balance = model.balance, balance < day.minBalanceUegoc {
+                    note = "Hold \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC to receive coins. They wait for your next win."
+                }
             }
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+                result = GameResult(level: level.id, stars: r.stars, points: r.points, improved: r.improved, practice: false, me: r.me, coins: coins, coinNote: note)
+            }
+            if coins != nil { Haptics.success() }
             await loadTop()
+            if coins != nil {
+                Task {
+                    for wait in [6, 15, 30] {
+                        try? await Task.sleep(for: .seconds(wait))
+                        await refreshDay()
+                        await model.refresh()
+                    }
+                }
+            }
         } catch NodeLink.Failure.offline {
             model.nodeLinkPending.add(.init(net: net.rawValue, day: day.day, level: level.id, moves: moves))
             sending = false
@@ -1038,6 +1077,11 @@ struct NodeLinkView: View {
     private func loadTop() async {
         guard paying else { return }
         if let t = try? await NodeLink.top(net: net) { top = t.top }
+    }
+
+    private func refreshDay() async {
+        guard let d = try? await NodeLink.day(net: net, address: model.address), d.day == day?.day else { return }
+        day = d
     }
 
     private func flushPending() async {
