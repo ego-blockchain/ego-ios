@@ -285,7 +285,8 @@ struct NodeLinkView: View {
     @State private var sending = false
     @State private var celebrate = false
     @State private var local: [Int: Int] = [:]
-    @State private var intro = !UserDefaults.standard.bool(forKey: "nodelink.intro")
+    @State private var intro = !UserDefaults.standard.bool(forKey: "nodelink.intro.v2")
+    private let introKey = "nodelink.intro.v2"
     @State private var now = Date()
     @State private var online = 0
     @State private var reloadingDay = false
@@ -448,6 +449,13 @@ struct NodeLinkView: View {
                 Spacer()
                 Text("New in ").font(.caption2).foregroundStyle(NL.dim)
                     + Text(countdown(day.endsAt)).font(.system(.caption, design: .rounded).weight(.bold).monospacedDigit()).foregroundStyle(.white)
+                Button { withAnimation { intro = true } } label: {
+                    Image(systemName: "questionmark.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(NL.soft)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("How to play")
             }
             if paying, let me = day.me {
                 Button { showPot = true } label: {
@@ -924,39 +932,94 @@ struct NodeLinkView: View {
                 ? ("Every win pays EGOC", "100 points = 1 EGOC. The coins reach your wallet seconds after you finish a level.")
                 : ("New levels every day", "Fresh levels every day. Come back for a streak."),
         ]
-        return ZStack {
-            Color.black.opacity(0.7).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 14) {
-                Text("HOW TO PLAY").font(.caption2.weight(.heavy)).tracking(2.5).foregroundStyle(NL.lime.opacity(0.85))
-                Text("Node Link").font(.system(size: 26, weight: .black, design: .rounded)).foregroundStyle(.white)
-                ForEach(steps.indices, id: \.self) { i in
-                    HStack(alignment: .top, spacing: 12) {
-                        Text("\(i + 1)")
-                            .font(.system(.subheadline, design: .rounded).weight(.black))
-                            .foregroundStyle(Color(red: 0.04, green: 0.07, blue: 0.02))
-                            .frame(width: 30, height: 30)
-                            .background(NL.button)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(steps[i].0).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                            Text(steps[i].1).font(.footnote).foregroundStyle(NL.soft)
-                        }
+        let card = VStack(alignment: .leading, spacing: 14) {
+            Text("HOW TO PLAY").font(.caption2.weight(.heavy)).tracking(2.5).foregroundStyle(NL.lime.opacity(0.85))
+            Text("Node Link").font(.system(size: 26, weight: .black, design: .rounded)).foregroundStyle(.white)
+            ForEach(steps.indices, id: \.self) { i in
+                HStack(alignment: .top, spacing: 12) {
+                    Text("\(i + 1)")
+                        .font(.system(.subheadline, design: .rounded).weight(.black))
+                        .foregroundStyle(Color(red: 0.04, green: 0.07, blue: 0.02))
+                        .frame(width: 30, height: 30)
+                        .background(NL.button)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(steps[i].0).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                        Text(steps[i].1).font(.footnote).foregroundStyle(NL.soft)
                     }
                 }
-                Button("Let's play") {
-                    UserDefaults.standard.set(true, forKey: "nodelink.intro")
-                    withAnimation { intro = false }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .padding(.top, 6)
             }
-            .padding(24)
-            .background(NL.panel)
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(NL.line))
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .padding(24)
+            if earning, let day {
+                introEarnings(day)
+            }
+            Button("Let's play") {
+                UserDefaults.standard.set(true, forKey: introKey)
+                withAnimation { intro = false }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .padding(.top, 6)
+        }
+        .padding(24)
+        .background(NL.panel)
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(NL.line))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(24)
+        return ZStack {
+            Color.black.opacity(0.7).ignoresSafeArea()
+            ViewThatFits(in: .vertical) {
+                card
+                ScrollView(showsIndicators: false) { card }
+            }
         }
         .transition(.opacity)
+    }
+
+    private func introEarnings(_ day: NodeLink.Day) -> some View {
+        let perEgoc = Double(day.pointsPerEgoc ?? 100)
+        let pts = day.levels.map { NodeLink.points($0, stars: 3, bonusPct: 0) }
+        let low = Double(pts.min() ?? 0) / perEgoc * 1_000_000
+        let high = Double(pts.max() ?? 0) / perEgoc * 1_000_000
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("WHAT YOU CAN EARN")
+                .font(.caption2.weight(.heavy))
+                .tracking(2)
+                .foregroundStyle(NL.dim)
+            if day.open {
+                HStack(alignment: .top, spacing: 8) {
+                    introFigure("\(Egoc.format(low, digits: 1))–\(Egoc.format(high, digits: 1))", "EGOC a level with 3 stars")
+                    introFigure(Egoc.format(Double(day.capUegoc), digits: 0), "EGOC most a day, both games")
+                    introFigure("+50%", "after 5 days in a row")
+                }
+                Text("\(Int(perEgoc)) points = 1 EGOC · levels never run out · needs \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC in the wallet · \(Egoc.format(Double(day.potUegoc), digits: 0)) EGOC pot a day, shared with Block Hop")
+                    .font(.caption)
+                    .foregroundStyle(NL.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Coins aren't open on this network yet. Wins still count for the top list.")
+                    .font(.footnote)
+                    .foregroundStyle(Brand.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(NL.ink.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(NL.line))
+    }
+
+    private func introFigure(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(.system(.headline, design: .rounded, weight: .heavy))
+                .foregroundStyle(NL.lime)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(NL.soft)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func countdown(_ endsAt: Int64) -> String {
