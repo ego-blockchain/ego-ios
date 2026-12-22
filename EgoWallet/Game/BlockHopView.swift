@@ -287,6 +287,8 @@ struct BlockHopView: View {
     @State private var newBest = false
     @State private var zoneShown: HopZone?
     @State private var showTop = false
+    /// Today's pot, limits and what this wallet has earned, from the game server.
+    @State private var day: NodeLink.Day?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -329,9 +331,15 @@ struct BlockHopView: View {
                 newBest = game.metres > bestMetres
                 if newBest { bestMetres = game.metres }
             }
-            engine.onPaid = { Task { await model.refresh() } }
+            engine.onPaid = {
+                Task {
+                    await model.refresh()
+                    await loadDay()
+                }
+            }
         }
         .onDisappear { engine.pause() }
+        .task { await loadDay() }
         .sheet(isPresented: $showTop) {
             HopTopSheet(address: model.address)
                 .presentationDetents([.medium, .large])
@@ -448,19 +456,81 @@ struct BlockHopView: View {
             Text("Block Hop")
                 .font(.system(size: 28, weight: .heavy, design: .rounded))
                 .foregroundStyle(Brand.text)
-            VStack(alignment: .leading, spacing: 10) {
-                rule("hand.draw.fill", NL.lime, "Drag left and right to steer. The ball bounces on every block it lands on.")
-                rule("arrow.up.to.line", Brand.coral, "The red line rises and takes the blocks below it. Keep climbing.")
-                rule("exclamationmark.triangle.fill", Brand.coral, "Spikes and spiked bars smash the ball.")
-                rule("square.dashed", NL.gold, "Gold blocks give one bounce, then break.")
-                rule("star.fill", NL.gold, "Catch a star: for 6 seconds spikes and bars can't hurt the ball, and bars it hits break.")
-                if earning {
-                    rule("bitcoinsign.circle.fill", NL.lime, "Every metre is a point, and 100 points = 1 EGOC, sent to your wallet when the run ends. Same daily pot as Node Link.")
-                    rule("trophy.fill", NL.gold, "Your best run goes on the top list, today and of all time. There's no top: climb as far as you can.")
-                }
+            VStack(alignment: .leading, spacing: 8) {
+                rule("hand.draw.fill", NL.lime, "Drag to steer. The ball bounces on every block it lands on.")
+                rule("arrow.up.to.line", Brand.coral, "The red line rises and takes the blocks below. Keep climbing: there's no top.")
+                rule("exclamationmark.triangle.fill", Brand.coral, "Spikes and spiked bars smash the ball. Gold blocks break after one bounce.")
+                rule("star.fill", NL.gold, "A star shields the ball from spikes and bars for 6 seconds.")
             }
+            if earning { earnBox }
             playButton("Play")
         }
+    }
+
+    /// What a player can make in EGOC today, with the server's own numbers.
+    @ViewBuilder private var earnBox: some View {
+        let me = engine.me ?? day?.me
+        VStack(alignment: .leading, spacing: 7) {
+            Text("EARN EGOC")
+                .font(.caption2.weight(.heavy))
+                .tracking(2)
+                .foregroundStyle(NL.dim)
+            let perEgoc = day?.pointsPerEgoc ?? 100
+            Text("1 EGOC for every \(perEgoc) m you climb")
+                .font(.system(.headline, design: .rounded, weight: .heavy))
+                .foregroundStyle(NL.lime)
+            Text("A 250 m run pays \(Egoc.format(250 / Double(perEgoc) * 1_000_000, digits: 2)) EGOC, sent to your wallet when the run ends.")
+                .font(.footnote)
+                .foregroundStyle(NL.soft)
+                .fixedSize(horizontal: false, vertical: true)
+            if let day {
+                if !day.open {
+                    Text("Coins aren't open on this network yet. Runs still count for the top list.")
+                        .font(.footnote).foregroundStyle(Brand.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    earnRow("Up to", "\(Egoc.format(Double(day.capUegoc), digits: 0)) EGOC a day per wallet")
+                    if let me {
+                        let left = me.capLeftUegoc ?? (day.capUegoc > me.earned ? day.capUegoc - me.earned : 0)
+                        earnRow("Today", "\(Egoc.format(Double(me.earned), digits: 2)) earned · \(Egoc.format(Double(left), digits: 2)) left")
+                    }
+                    if let potLeft = day.leftUegoc {
+                        earnRow("Pot", "\(Egoc.format(Double(potLeft), digits: 0)) of \(Egoc.format(Double(day.potUegoc), digits: 0)) EGOC left today, shared with Node Link")
+                    }
+                    if let balance = model.balance, balance < day.minBalanceUegoc {
+                        Text("Your wallet needs at least \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC to receive coins. It has \(Egoc.format(Double(balance), digits: 2)).")
+                            .font(.footnote).foregroundStyle(Brand.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Your wallet needs \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC or more to receive coins. New pot every day at 00:00 UTC.")
+                            .font(.caption).foregroundStyle(NL.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(NL.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(NL.line))
+    }
+
+    private func earnRow(_ label: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(NL.dim)
+                .frame(width: 42, alignment: .leading)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(Brand.text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func loadDay() async {
+        guard earning, !model.address.isEmpty else { return }
+        if let d = try? await NodeLink.day(net: EgoNetwork.current, address: model.address) { day = d }
     }
 
     private var pausedCard: some View {
@@ -505,6 +575,11 @@ struct BlockHopView: View {
                     .foregroundStyle(NL.soft)
             }
             coinsLine
+            if earning, let me = engine.me, let day, day.open {
+                Text("Today: \(Egoc.format(Double(me.earned), digits: 2)) of \(Egoc.format(Double(day.capUegoc), digits: 0)) EGOC")
+                    .font(.caption)
+                    .foregroundStyle(NL.dim)
+            }
             if let ranks = engine.ranks, let today = ranks.today {
                 Button {
                     showTop = true
@@ -581,20 +656,25 @@ struct BlockHopView: View {
                 .foregroundStyle(tint)
                 .frame(width: 22)
             Text(text)
-                .font(.subheadline)
+                .font(.footnote)
                 .foregroundStyle(NL.soft)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 16) { content() }
-            .padding(22)
+        let body = VStack(spacing: 14) { content() }
+            .padding(20)
             .frame(maxWidth: 340)
             .background(NL.ink.opacity(0.92), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(NL.line))
-            .padding(18)
-            .transition(.scale(scale: 0.94).combined(with: .opacity))
+            .padding(14)
+        // A tall card scrolls inside the board instead of being cut off.
+        return ViewThatFits(in: .vertical) {
+            body
+            ScrollView(showsIndicators: false) { body }
+        }
+        .transition(.scale(scale: 0.94).combined(with: .opacity))
     }
 }
 
