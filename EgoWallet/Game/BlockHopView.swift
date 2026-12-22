@@ -109,8 +109,8 @@ final class HopEngine: NSObject, ObservableObject {
             targetX = nil
             return
         }
-        // The ball moves twice as far as the finger, so a short drag crosses the board.
-        let gain = 2.0
+        // The ball moves a bit further than the finger, so the board can be crossed without being twitchy.
+        let gain = 1.4
         var a = anchor ?? (finger, game.x)
         let wanted = a.ball + (finger - a.finger) * gain
         let edge = max(0, min(BlockHop.width, wanted))
