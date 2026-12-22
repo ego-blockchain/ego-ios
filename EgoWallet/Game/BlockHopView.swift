@@ -102,11 +102,16 @@ final class HopEngine: NSObject, ObservableObject {
     /// Why this run is practice, when the game server didn't give it a seed.
     @Published private(set) var practiceNote: String?
     @Published private(set) var me: NodeLink.Me?
+    /// Where the last run put the player on the top lists.
+    @Published private(set) var ranks: NodeLink.HopRanks?
+    /// Whether this run pays coins; before the opening it only counts for the top list.
+    @Published private(set) var paying = false
     private var run: NodeLink.HopRun?
     private var net = EgoNetwork.current
     private var address = ""
     private var inputs = HopInputs()
     private var target: Int?
+    private var held: Int?
     /// Where the finger and the ball were when the finger came down: the ball moves with
     /// the finger, so a tap doesn't throw it across the screen.
     private var anchor: (finger: Double, ball: Double)?
@@ -127,6 +132,8 @@ final class HopEngine: NSObject, ObservableObject {
         phase = .starting
         coins = nil
         practiceNote = nil
+        ranks = nil
+        paying = false
         run = nil
         net = EgoNetwork.current
         self.address = address
@@ -137,6 +144,7 @@ final class HopEngine: NSObject, ObservableObject {
                 if let s = r.seedValue {
                     seed = s
                     run = r
+                    paying = r.paying ?? true
                 }
             } catch {
                 let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -207,8 +215,10 @@ final class HopEngine: NSObject, ObservableObject {
         var died = false
         while pending >= BlockHop.dt && !died {
             pending -= BlockHop.dt
-            inputs.add(target)
-            for event in next.tick(target: target) {
+            // The finger is read every other tick: smooth enough, and half the size for long runs.
+            if next.ticks % 2 == 0 { held = target }
+            inputs.add(held)
+            for event in next.tick(target: held) {
                 switch event {
                 case .bounce: bump.impactOccurred(intensity: 0.55)
                 case .crumble, .shieldHit: Haptics.firm()
@@ -235,19 +245,21 @@ final class HopEngine: NSObject, ObservableObject {
             return
         }
         self.run = nil
-        let runs = inputs.runs
+        let runs = inputs
         let (net, address) = (net, address)
         coins = .sending
         Task {
             do {
                 let r = try await NodeLink.hopFinish(net: net, address: address, run: run.run, inputs: runs)
                 me = r.me
+                ranks = r.rank
                 var note: String?
+                if r.paying == false { note = "Coins start when the game opens. This run counts for the top list." }
                 switch r.coins {
                 case "cap_reached": note = "You reached today's coin limit."
                 case "pot_empty": note = "Today's coins are all given out. New coins at 00:00 UTC."
                 case "too_small": note = "Climb higher to earn coins: 10 m or more."
-                default: note = nil
+                default: break
                 }
                 coins = .counted(metres: r.metres, uegoc: r.payout?.uegoc, note: note)
                 if r.payout != nil {
@@ -274,6 +286,7 @@ struct BlockHopView: View {
     #endif
     @State private var newBest = false
     @State private var zoneShown: HopZone?
+    @State private var showTop = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -281,6 +294,18 @@ struct BlockHopView: View {
             HStack {
                 GamePicker(selection: $games)
                 Spacer(minLength: 0)
+                if earning {
+                    Button {
+                        Haptics.tap()
+                        engine.pause()
+                        showTop = true
+                    } label: {
+                        Image(systemName: "trophy.fill").foregroundStyle(NL.lime)
+                    }
+                    .font(.system(size: 19, weight: .semibold))
+                    .padding(.trailing, 14)
+                    .accessibilityLabel("Top players")
+                }
                 GameTabsButton(shown: $tabsShown)
                     .font(.system(size: 19, weight: .semibold))
             }
@@ -307,6 +332,11 @@ struct BlockHopView: View {
             engine.onPaid = { Task { await model.refresh() } }
         }
         .onDisappear { engine.pause() }
+        .sheet(isPresented: $showTop) {
+            HopTopSheet(address: model.address)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(NL.ink)
+        }
         .onChange(of: HopZone.at(metres: engine.game.metres)) { old, zone in
             guard zone.from > old.from, engine.phase == .playing else { return }
             Haptics.success()
@@ -426,6 +456,7 @@ struct BlockHopView: View {
                 rule("star.fill", NL.gold, "Catch a star: for 6 seconds spikes and bars can't hurt the ball, and bars it hits break.")
                 if earning {
                     rule("bitcoinsign.circle.fill", NL.lime, "Every metre is a point, and 100 points = 1 EGOC, sent to your wallet when the run ends. Same daily pot as Node Link.")
+                    rule("trophy.fill", NL.gold, "Your best run goes on the top list, today and of all time. There's no top: climb as far as you can.")
                 }
             }
             playButton("Play")
@@ -474,6 +505,19 @@ struct BlockHopView: View {
                     .foregroundStyle(NL.soft)
             }
             coinsLine
+            if let ranks = engine.ranks, let today = ranks.today {
+                Button {
+                    showTop = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "trophy.fill")
+                        Text("#\(today.rank) today" + (ranks.ever.map { " · #\($0.rank) of all time" } ?? ""))
+                    }
+                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .foregroundStyle(NL.gold)
+                }
+                .buttonStyle(.plain)
+            }
             playButton("Play again")
         }
     }
@@ -944,6 +988,106 @@ private enum HopScenery {
                     ctx.fill(Path(ellipseIn: r), with: .color(.white.opacity(alpha)))
                 }
             }
+        }
+    }
+}
+
+/// Block Hop's top lists: the best run of each player today and of all time.
+struct HopTopSheet: View {
+    let address: String
+    @State private var top: NodeLink.HopTop?
+    @State private var problem: String?
+    @State private var ever = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("Top players", systemImage: "trophy.fill")
+                    .font(.system(.title3, design: .rounded, weight: .heavy))
+                    .foregroundStyle(NL.gold)
+                Spacer()
+            }
+            Picker("", selection: $ever) {
+                Text("Today").tag(false)
+                Text("All time").tag(true)
+            }
+            .pickerStyle(.segmented)
+            if let top {
+                let list = ever ? top.ever : top.today
+                let mine = ever ? top.me?.ever : top.me?.today
+                if let mine {
+                    HStack {
+                        Text("You").font(.subheadline.weight(.heavy)).foregroundStyle(NL.ink)
+                        Spacer()
+                        Text("#\(mine.rank) · \(mine.metres) m").font(.subheadline.weight(.heavy)).monospacedDigit().foregroundStyle(NL.ink)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(NL.button, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                if list.isEmpty {
+                    Text(ever ? "No runs yet. Be the first." : "Nobody has climbed today yet. Be the first.")
+                        .font(.footnote)
+                        .foregroundStyle(NL.dim)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 20)
+                }
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(Array(list.enumerated()), id: \.element.id) { i, r in
+                            row(i + 1, r)
+                        }
+                    }
+                }
+                let players = ever ? top.playersEver : top.playersToday
+                if let players, players > list.count {
+                    Text("\(players) players").font(.caption).foregroundStyle(NL.dim)
+                }
+            } else if let problem {
+                Text(problem).font(.footnote).foregroundStyle(Brand.warning)
+                Button("Try again") { Task { await load() } }.buttonStyle(PrimaryButtonStyle())
+            } else {
+                HStack { Spacer(); ProgressView().tint(NL.lime); Spacer() }.padding(.top, 30)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    private func row(_ rank: Int, _ r: NodeLink.HopRanked) -> some View {
+        let me = r.address == address
+        return HStack(spacing: 12) {
+            Text(rank <= 3 ? ["🥇", "🥈", "🥉"][rank - 1] : "\(rank)")
+                .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                .foregroundStyle(NL.soft)
+                .frame(width: 30)
+            Text(me ? "You" : NodeLink.short(r.address))
+                .font(.system(.subheadline, design: .monospaced, weight: me ? .bold : .regular))
+                .foregroundStyle(me ? NL.lime : Brand.text)
+            Spacer()
+            if let runs = r.runs, !ever {
+                Text(runs == 1 ? "1 run" : "\(runs) runs").font(.caption).foregroundStyle(NL.dim)
+            }
+            Text("\(r.metres) m")
+                .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                .monospacedDigit()
+                .foregroundStyle(me ? NL.lime : NL.gold)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(NL.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(me ? NL.lime.opacity(0.5) : NL.line))
+    }
+
+    private func load() async {
+        do {
+            top = try await NodeLink.hopTop(net: EgoNetwork.current, address: address)
+            problem = nil
+        } catch {
+            let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            problem = why == "Not found" ? "The game server doesn't run Block Hop yet." : why
         }
     }
 }

@@ -213,7 +213,17 @@ final class BlockHopTests: XCTestCase {
 
     func testTheRedLineRisesFasterHigherUp() {
         XCTAssertLessThan(BlockHop.riseSpeed(at: 0), BlockHop.riseSpeed(at: 3_000))
-        XCTAssertEqual(BlockHop.riseSpeed(at: 1_000_000), 170)
+        XCTAssertEqual(BlockHop.riseSpeed(at: 1_000_000), BlockHop.maxRise)
+    }
+
+    /// At the hardest gaps, bouncing from block to block still climbs faster than the red line,
+    /// so the climb has no top.
+    func testTheClimbHasNoTop() {
+        let a = BlockHop.gravity
+        let v = BlockHop.bounceSpeed
+        let gap = ((72 + 34.0) + (112 + 48.0)) / 2
+        let time = (v + (v * v - 2 * a * gap).squareRoot()) / a
+        XCTAssertGreaterThan(gap / time, BlockHop.maxRise * 1.3)
     }
 
     func testInputsAreKeptAsRuns() {
@@ -221,6 +231,16 @@ final class BlockHopTests: XCTestCase {
         for t in [nil, nil, 10, 10, 10, nil, 360] as [Int?] { inputs.add(t) }
         XCTAssertEqual(inputs.runs, [[-1, 2], [10, 3], [-1, 1], [360, 1]])
         XCTAssertEqual(inputs.ticks, 7)
+    }
+
+    func testInputsPackIntoBytesAndBack() {
+        var inputs = HopInputs()
+        for t in [nil, nil, 10, 10, 10, nil, 360] as [Int?] { inputs.add(t) }
+        for _ in 0..<300 { inputs.add(200) }
+        // Target + 1 as two bytes, then the count in 7-bit groups.
+        XCTAssertEqual(inputs.packed, Data([0, 0, 2, 11, 0, 3, 0, 0, 1, 105, 1, 1, 201, 0, 172, 2]).base64EncodedString())
+        XCTAssertEqual(HopInputs.unpack(inputs.packed), inputs.runs)
+        XCTAssertNil(HopInputs.unpack("not base64!"))
     }
 
     func testAReplayOfTheInputsGivesTheSameRun() {
@@ -242,7 +262,7 @@ final class BlockHopTests: XCTestCase {
         XCTAssertEqual(g.x, 268.64132963455387)
         XCTAssertEqual(g.y, 3564.884980050212)
         XCTAssertEqual(g.landed, 3377.926646716879)
-        XCTAssertEqual(g.floor, 3012.3730049296696)
+        XCTAssertEqual(g.floor, 3003.2482460668166)
         XCTAssertEqual(inputs.runs.count, 135)
     }
 

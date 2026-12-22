@@ -153,9 +153,12 @@ public struct BlockHop: Sendable {
         min(1, max(0, height) / 6_000)
     }
 
-    /// How fast the red line rises at this height, in world units a second.
+    /// How fast the red line rises at this height, in world units a second. It tops out below
+    /// what steady bouncing climbs at the hardest gaps, so there's no height nobody can pass.
+    public static let maxRise: Double = 110
+
     public static func riseSpeed(at height: Double) -> Double {
-        min(170, 48 + max(0, height) * 0.018)
+        min(maxRise, 40 + max(0, height) * 0.01)
     }
 
     /// Runs one tick. `target` is where the finger steers the ball to, in whole world units, or nil.
@@ -397,6 +400,47 @@ public struct HopInputs: Sendable, Equatable {
         } else {
             runs.append([t, 1])
         }
+    }
+
+    /// The runs as bytes in base64, as the game server takes them: for each run the target + 1
+    /// as two bytes, little end first (0 is no finger), then the count in 7-bit groups, low first.
+    public var packed: String {
+        var out = Data()
+        for pair in runs {
+            let t = UInt16(pair[0] + 1)
+            out.append(UInt8(t & 0xFF))
+            out.append(UInt8(t >> 8))
+            var c = UInt(pair[1])
+            while c >= 0x80 {
+                out.append(UInt8(c & 0x7F) | 0x80)
+                c >>= 7
+            }
+            out.append(UInt8(c))
+        }
+        return out.base64EncodedString()
+    }
+
+    public static func unpack(_ text: String) -> [[Int]]? {
+        guard let data = Data(base64Encoded: text) else { return nil }
+        let b = [UInt8](data)
+        var out: [[Int]] = []
+        var i = 0
+        while i < b.count {
+            guard i + 2 < b.count else { return nil }
+            let t = Int(b[i]) | Int(b[i + 1]) << 8
+            i += 2
+            var c = 0
+            var shift = 0
+            while true {
+                guard i < b.count, shift < 35 else { return nil }
+                c |= Int(b[i] & 0x7F) << shift
+                i += 1
+                if b[i - 1] & 0x80 == 0 { break }
+                shift += 7
+            }
+            out.append([t - 1, c])
+        }
+        return out
     }
 
     /// Plays a run from its seed and inputs, as the game server does.

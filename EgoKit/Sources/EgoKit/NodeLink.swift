@@ -224,6 +224,8 @@ public enum NodeLink {
     public struct HopRun: Codable, Equatable, Sendable {
         public let run: String
         public let seed: String
+        /// False before coins open: the run still counts for the top list.
+        public let paying: Bool?
 
         public var seedValue: UInt64? { UInt64(seed) }
     }
@@ -231,9 +233,51 @@ public enum NodeLink {
     public struct HopResult: Codable, Equatable, Sendable {
         public let metres: Int
         public let points: Int
+        public let paying: Bool?
         public let payout: Granted?
         public let coins: String?
+        public let rank: HopRanks?
         public let me: Me
+    }
+
+    public struct HopPlace: Codable, Equatable, Sendable {
+        public let rank: Int
+        public let metres: Int
+    }
+
+    /// Where a player stands on Block Hop's top lists.
+    public struct HopRanks: Codable, Equatable, Sendable {
+        public let today: HopPlace?
+        public let ever: HopPlace?
+    }
+
+    public struct HopRanked: Codable, Equatable, Sendable, Identifiable {
+        public let address: String
+        public let metres: Int
+        public let runs: Int?
+        public var id: String { address }
+    }
+
+    /// Block Hop's top lists: the best run of each player today and ever.
+    public struct HopTop: Codable, Equatable, Sendable {
+        public let day: Int
+        public let today: [HopRanked]
+        public let ever: [HopRanked]
+        public let me: HopRanks?
+        public let playersToday: Int?
+        public let playersEver: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case day, today, ever, me
+            case playersToday = "players_today"
+            case playersEver = "players_ever"
+        }
+    }
+
+    public static func hopTop(net: EgoChain, address: String, session: URLSession = .shared) async throws -> HopTop {
+        var parts = URLComponents()
+        parts.queryItems = [URLQueryItem(name: "net", value: net.rawValue), URLQueryItem(name: "address", value: address)]
+        return try decode(try await request("GET", "/game/hop/top?" + (parts.percentEncodedQuery ?? ""), body: nil, session: session))
     }
 
     public static func hopStart(net: EgoChain, address: String, session: URLSession = .shared) async throws -> HopRun {
@@ -242,8 +286,8 @@ public enum NodeLink {
     }
 
     /// Sends a finished run: the server replays it from the seed and the finger's targets and pays for its height.
-    public static func hopFinish(net: EgoChain, address: String, run: String, inputs: [[Int]], session: URLSession = .shared) async throws -> HopResult {
-        let body: [String: Any] = ["net": net.rawValue, "address": address, "run": run, "inputs": inputs]
+    public static func hopFinish(net: EgoChain, address: String, run: String, inputs: HopInputs, session: URLSession = .shared) async throws -> HopResult {
+        let body: [String: Any] = ["net": net.rawValue, "address": address, "run": run, "packed": inputs.packed]
         return try decode(try await request("POST", "/game/hop/finish", body: body, session: session))
     }
 
