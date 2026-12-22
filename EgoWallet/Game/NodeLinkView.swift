@@ -368,7 +368,7 @@ struct NodeLinkView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
                 if let day {
                     header(day)
                     levelStrip(day)
@@ -398,8 +398,8 @@ struct NodeLinkView: View {
                     HStack { Spacer(); ProgressView().tint(NL.lime); Spacer() }.padding(40)
                 }
             }
-            .padding(16)
-            .padding(.top, 6)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
         }
         .roomForBar()
         .background(
@@ -437,21 +437,15 @@ struct NodeLinkView: View {
     }
 
     private func header(_ day: NodeLink.Day) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("DAILY PUZZLE · \(net.name.uppercased())")
-                        .font(.caption2.weight(.bold))
-                        .tracking(2.5)
-                        .foregroundStyle(NL.lime.opacity(0.8))
-                    (Text("Node ").foregroundStyle(.white) + Text("Link").foregroundStyle(NL.lime))
-                        .font(.system(size: 30, weight: .black, design: .rounded))
-                }
+                Text("DAILY PUZZLE · \(net.name.uppercased())")
+                    .font(.caption2.weight(.bold))
+                    .tracking(2)
+                    .foregroundStyle(NL.lime.opacity(0.8))
                 Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("New levels in").font(.caption2).foregroundStyle(NL.dim)
-                    Text(countdown(day.endsAt)).font(.system(.headline, design: .rounded).monospacedDigit()).foregroundStyle(.white)
-                }
+                Text("New in ").font(.caption2).foregroundStyle(NL.dim)
+                    + Text(countdown(day.endsAt)).font(.system(.caption, design: .rounded).weight(.bold).monospacedDigit()).foregroundStyle(.white)
             }
             if paying, let me = day.me {
                 HStack(spacing: 8) {
@@ -467,17 +461,18 @@ struct NodeLinkView: View {
     }
 
     private func stat(_ label: String, _ value: String, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption2).foregroundStyle(NL.dim)
             Text(value)
-                .font(.system(.subheadline, design: .rounded).weight(.bold).monospacedDigit())
+                .font(.system(.footnote, design: .rounded).weight(.bold).monospacedDigit())
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .contentTransition(.numericText())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
         .background(NL.panel)
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(NL.line))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -501,7 +496,7 @@ struct NodeLinkView: View {
                         if i > 0 {
                             Capsule()
                                 .fill(stars(of: i - 1) > 0 ? AnyShapeStyle(LinearGradient(colors: [NL.mint, NL.lime], startPoint: .leading, endPoint: .trailing)) : AnyShapeStyle(NL.line))
-                                .frame(width: 14, height: 3)
+                                .frame(width: 8, height: 2)
                         }
                         let s = stars(of: i)
                         let open = unlocked(i)
@@ -510,23 +505,23 @@ struct NodeLinkView: View {
                             Haptics.tap()
                             select(i)
                         } label: {
-                            VStack(spacing: 4) {
+                            VStack(spacing: 3) {
                                 ZStack {
-                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
                                         .fill(s > 0 ? AnyShapeStyle(NL.button) : AnyShapeStyle(i == idx ? NL.tileOn : NL.panel))
-                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
                                         .stroke(i == idx ? NL.lime : NL.line, lineWidth: i == idx ? 2 : 1)
                                     if open {
                                         Text("\(i + 1)")
-                                            .font(.system(.subheadline, design: .rounded).weight(.black))
+                                            .font(.system(.footnote, design: .rounded).weight(.black))
                                             .foregroundStyle(s > 0 ? Color(red: 0.04, green: 0.07, blue: 0.02) : .white)
                                     } else {
-                                        Image(systemName: "lock.fill").font(.caption2).foregroundStyle(NL.dim)
+                                        Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(NL.dim)
                                     }
                                 }
-                                .frame(width: 40, height: 40)
-                                .shadow(color: i == idx ? NL.lime.opacity(0.5) : .clear, radius: 8)
-                                StarRow(stars: s, size: 8)
+                                .frame(width: 29, height: 29)
+                                .shadow(color: i == idx ? NL.lime.opacity(0.5) : .clear, radius: 6)
+                                StarRow(stars: s, size: 6)
                             }
                             .opacity(open ? 1 : 0.45)
                         }
@@ -535,7 +530,7 @@ struct NodeLinkView: View {
                     }
                 }
                 .padding(.horizontal, 4)
-                .padding(.vertical, 6)
+                .padding(.vertical, 3)
             }
             .onAppear { reader.scrollTo(idx, anchor: .center) }
             .onChange(of: idx) { _, i in withAnimation { reader.scrollTo(i, anchor: .center) } }
@@ -546,11 +541,12 @@ struct NodeLinkView: View {
         let lit = leaves.filter { dist.indices.contains($0) && dist[$0] >= 0 }.count
         let taps = progress.moves.count
         let best = day.me?.levels[String(level.id)]
-        return VStack(spacing: 12) {
+        let limits = NodeLink.starLimits(par: level.par)
+        return VStack(spacing: 8) {
             HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text("Level \(level.id + 1) · \(level.w)×\(level.h)")
-                        .font(.system(.headline, design: .rounded))
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
                         .foregroundStyle(.white)
                     HStack(spacing: 6) {
                         Text("Online \(lit)/\(leaves.count)")
@@ -564,26 +560,26 @@ struct NodeLinkView: View {
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text("Taps · par \(level.par)").font(.caption2).foregroundStyle(NL.dim)
+                    Text(taps <= limits.three ? "3★ up to \(limits.three) taps" : taps <= limits.two ? "2★ up to \(limits.two) taps" : "Taps").font(.caption2).foregroundStyle(NL.dim)
                     HStack(spacing: 6) {
                         Text("\(taps)")
-                            .font(.system(.headline, design: .rounded).monospacedDigit())
+                            .font(.system(.subheadline, design: .rounded).weight(.bold).monospacedDigit())
                             .foregroundStyle(.white)
                             .contentTransition(.numericText())
                         StarRow(stars: taps == 0 ? 3 : NodeLink.stars(taps: taps, par: level.par), size: 9)
                     }
                 }
                 Button { undo() } label: {
-                    Image(systemName: "arrow.uturn.backward").font(.subheadline.weight(.bold))
-                        .frame(width: 38, height: 38)
+                    Image(systemName: "arrow.uturn.backward").font(.footnote.weight(.bold))
+                        .frame(width: 34, height: 34)
                         .background(NL.panel)
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(NL.line))
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .foregroundStyle(NL.soft)
                 Button { restart() } label: {
-                    Image(systemName: "arrow.counterclockwise").font(.subheadline.weight(.bold))
-                        .frame(width: 38, height: 38)
+                    Image(systemName: "arrow.counterclockwise").font(.footnote.weight(.bold))
+                        .frame(width: 34, height: 34)
                         .background(NL.panel)
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(NL.line))
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -599,11 +595,11 @@ struct NodeLinkView: View {
                             .animation(.easeOut(duration: 0.35), value: lit)
                     }
             }
-            .frame(height: 6)
+            .frame(height: 4)
             ZStack {
                 NodeLinkBoard(level: level, turns: progress.turns, dist: dist, celebrate: celebrate) { i in tap(i) }
                     .id("\(day.day)-\(level.id)")
-                    .padding(10)
+                    .padding(4)
                     .background(
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .fill(RadialGradient(colors: [NL.lime.opacity(0.07), NL.ink], center: .center, startRadius: 0, endRadius: 320))
@@ -627,7 +623,7 @@ struct NodeLinkView: View {
                             .buttonStyle(PrimaryButtonStyle())
                     }
                 }
-            } else {
+            } else if level.id == 0 && taps == 0 {
                 Text("Tap a tile to turn it. Connect every computer to the core.")
                     .font(.caption)
                     .foregroundStyle(NL.dim)
@@ -852,11 +848,11 @@ struct NodeLinkView: View {
     }
 
     private func key(_ level: Int) -> String {
-        "nodelink.\(net.rawValue).\(day?.day ?? 0).\(level)"
+        "nodelink2.\(net.rawValue).\(day?.day ?? 0).\(level)"
     }
 
     private func localKey() -> String {
-        "nodelink.local.\(net.rawValue).\(day?.day ?? 0)"
+        "nodelink2.local.\(net.rawValue).\(day?.day ?? 0)"
     }
 
     private func loadProgress() {

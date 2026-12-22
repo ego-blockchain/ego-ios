@@ -29,10 +29,15 @@ final class NodeLinkTests: XCTestCase {
     }
 
     func testStarsAndPointsMatchTheServer() {
-        XCTAssertEqual(NodeLink.stars(taps: 10, par: 10), 3)
-        XCTAssertEqual(NodeLink.stars(taps: 15, par: 10), 2)
-        XCTAssertEqual(NodeLink.stars(taps: 16, par: 10), 1)
-        XCTAssertEqual(NodeLink.stars(taps: 4, par: 2), 2)
+        XCTAssertEqual(NodeLink.stars(taps: 15, par: 10), 3)
+        XCTAssertEqual(NodeLink.stars(taps: 16, par: 10), 2)
+        XCTAssertEqual(NodeLink.stars(taps: 20, par: 10), 2)
+        XCTAssertEqual(NodeLink.stars(taps: 21, par: 10), 1)
+        XCTAssertEqual(NodeLink.stars(taps: 6, par: 2), 3)
+        XCTAssertEqual(NodeLink.stars(taps: 7, par: 2), 2)
+        XCTAssertEqual(NodeLink.stars(taps: 11, par: 2), 1)
+        XCTAssertEqual(NodeLink.starLimits(par: 99).three, 149)
+        XCTAssertEqual(NodeLink.starLimits(par: 99).two, 198)
         XCTAssertEqual(NodeLink.points(level, stars: 3, bonusPct: 0), 375)
         XCTAssertEqual(NodeLink.points(level, stars: 2, bonusPct: 30), 390)
         XCTAssertEqual(NodeLink.points(level, stars: 1, bonusPct: 50), 375)

@@ -163,9 +163,14 @@ public enum NodeLink {
         return solved(tiles, w: level.w, h: level.h, hub: level.hub)
     }
 
+    public static func starLimits(par: Int) -> (three: Int, two: Int) {
+        (par + max(4, (par + 1) / 2), par + max(8, par))
+    }
+
     public static func stars(taps: Int, par: Int) -> Int {
-        if taps <= par { return 3 }
-        if taps <= par + max(2, Int((Double(par) / 2).rounded(.up))) { return 2 }
+        let s = starLimits(par: par)
+        if taps <= s.three { return 3 }
+        if taps <= s.two { return 2 }
         return 1
     }
 
