@@ -322,6 +322,7 @@ struct NodeLinkView: View {
     @State private var now = Date()
     @State private var online = 0
     @State private var reloadingDay = false
+    @State private var showPot = false
 
     #if APP_STORE
     private let earning = false
@@ -367,41 +368,54 @@ struct NodeLinkView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                if let day {
-                    header(day)
-                    levelStrip(day)
-                    if let level {
-                        boardSection(day, level)
-                    }
-                    if paying {
-                        potCard(day)
-                        topCard(day)
-                        historyCard(day)
-                    } else if earning {
-                        notice("Points and coins are not open on \(net.name) yet. Play the levels for practice.")
-                    }
-                } else if let problem {
-                    VStack(spacing: 12) {
-                        Text("The game server can't be reached right now.")
-                            .foregroundStyle(NL.soft)
-                        Text(problem).font(.caption).foregroundStyle(NL.dim)
-                        Button("Try again") { Task { await load() } }
-                            .buttonStyle(PrimaryButtonStyle())
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(24)
-                    .background(NL.panel)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        VStack(alignment: .leading, spacing: 8) {
+            if let day {
+                header(day)
+                levelStrip(day)
+                if let level {
+                    boardSection(day, level)
                 } else {
-                    HStack { Spacer(); ProgressView().tint(NL.lime); Spacer() }.padding(40)
+                    Spacer()
+                }
+            } else if let problem {
+                Spacer()
+                VStack(spacing: 12) {
+                    Text("The game server can't be reached right now.")
+                        .foregroundStyle(NL.soft)
+                    Text(problem).font(.caption).foregroundStyle(NL.dim)
+                    Button("Try again") { Task { await load() } }
+                        .buttonStyle(PrimaryButtonStyle())
+                }
+                .frame(maxWidth: .infinity)
+                .padding(24)
+                .background(NL.panel)
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                Spacer()
+            } else {
+                Spacer()
+                HStack { Spacer(); ProgressView().tint(NL.lime); Spacer() }
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .roomForBar()
+        .toolbar {
+            if paying {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Haptics.tap()
+                        showPot = true
+                    } label: {
+                        Image(systemName: "trophy.fill").foregroundStyle(NL.lime)
+                    }
+                    .accessibilityLabel("Pot, top players and history")
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
         }
-        .roomForBar()
+        .sheet(isPresented: $showPot) { potSheet }
         .background(
             ZStack {
                 NL.ink
@@ -448,16 +462,56 @@ struct NodeLinkView: View {
                     + Text(countdown(day.endsAt)).font(.system(.caption, design: .rounded).weight(.bold).monospacedDigit()).foregroundStyle(.white)
             }
             if paying, let me = day.me {
-                HStack(spacing: 8) {
-                    stat("Today", "\(me.points.formatted()) pts", .white)
-                    stat("Your share", "≈ \(Egoc.format(Double(me.estUegoc), digits: 2))", NL.lime)
-                    stat("Streak", "🔥 \(me.streak)d +\(me.bonusPct)%", .white)
+                Button { showPot = true } label: {
+                    HStack(spacing: 10) {
+                        chip("\(me.points.formatted()) pts", .white)
+                        chip("≈ \(Egoc.format(Double(me.estUegoc), digits: 2)) EGOC", NL.lime)
+                        chip("🔥 \(me.streak)d +\(me.bonusPct)%", .white)
+                        Spacer(minLength: 0)
+                    }
                 }
-                if let balance = model.balance, balance < day.minBalanceUegoc {
-                    notice("Hold at least \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC at midnight UTC to get your coins. You collect points either way.")
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func chip(_ text: String, _ color: Color) -> some View {
+        Text(text)
+            .font(.system(.caption, design: .rounded).weight(.bold).monospacedDigit())
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .contentTransition(.numericText())
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(NL.panel)
+            .overlay(Capsule().stroke(NL.line))
+            .clipShape(Capsule())
+    }
+
+    private var potSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 12) {
+                    if let day {
+                        potCard(day)
+                        topCard(day)
+                        historyCard(day)
+                    }
+                }
+                .padding(16)
+            }
+            .background(NL.ink.ignoresSafeArea())
+            .navigationTitle("Today's pot")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showPot = false }.foregroundStyle(NL.lime)
                 }
             }
         }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(NL.ink)
     }
 
     private func stat(_ label: String, _ value: String, _ color: Color) -> some View {
@@ -476,16 +530,6 @@ struct NodeLinkView: View {
         .background(NL.panel)
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(NL.line))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-
-    private func notice(_ text: String) -> some View {
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(Brand.warning)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(Brand.warning.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func levelStrip(_ day: NodeLink.Day) -> some View {
@@ -614,6 +658,7 @@ struct NodeLinkView: View {
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             if solved && result == nil {
                 HStack(spacing: 10) {
                     Button("Play again for more stars") { restart() }
@@ -623,13 +668,24 @@ struct NodeLinkView: View {
                             .buttonStyle(PrimaryButtonStyle())
                     }
                 }
+            } else if paying, let balance = model.balance, balance < day.minBalanceUegoc {
+                line("Hold \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC at midnight UTC to get coins. Points count either way.", Brand.warning)
+            } else if earning && !paying {
+                line("Practice: points and coins are not open on \(net.name) yet.", Brand.warning)
             } else if level.id == 0 && taps == 0 {
-                Text("Tap a tile to turn it. Connect every computer to the core.")
-                    .font(.caption)
-                    .foregroundStyle(NL.dim)
-                    .frame(maxWidth: .infinity)
+                line("Tap a tile to turn it. Connect every computer to the core.", NL.dim)
             }
         }
+        .frame(maxHeight: .infinity)
+    }
+
+    private func line(_ text: String, _ color: Color) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(color)
+            .lineLimit(2)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
     }
 
     private func resultCard(_ r: GameResult, _ level: NodeLink.Level, last: Bool) -> some View {
