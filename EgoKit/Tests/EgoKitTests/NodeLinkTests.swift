@@ -56,6 +56,14 @@ final class NodeLinkTests: XCTestCase {
         XCTAssertEqual(day.me?.earned, 416_666_666)
     }
 
+    func testAddressesAreShortenedForTheRanking() throws {
+        XCTAssertEqual(NodeLink.short("egot1ypxxgvy0y5g8gynm3y2tkegzggs64rcts5dq7sl8"), "egot1y...q7sl8")
+        XCTAssertEqual(NodeLink.short("egot1abc"), "egot1abc")
+        let top = try JSONDecoder().decode(NodeLink.Top.self, from: Data(#"{"day":20809,"top":[{"address":"egot1ypxxgvy0y5g8gynm3y2tkegzggs64rcts5dq7sl8","points":3436,"uegoc":34360000},{"address":"egot1b","points":10}],"yesterday":[]}"#.utf8))
+        XCTAssertEqual(top.top.first?.uegoc, 34_360_000)
+        XCTAssertNil(top.top.last?.uegoc)
+    }
+
     func testCoinsPaidPerLevelDecode() throws {
         let dayJson = #"{"net":"testnet","mode":"instant","open":true,"opens_at":0,"day":20000,"ends_at":1728086400,"game_wallet":"egot1x","pot_uegoc":1000000000,"left_uegoc":990400000,"cap_uegoc":50000000,"points_per_egoc":100,"min_balance_uegoc":100000000,"players":1,"total_points":960,"levels":[],"me":{"address":"egot1a","points":960,"streak":0,"bonus_pct":0,"est_uegoc":9600000,"earned_uegoc":9600000,"cap_left_uegoc":40400000,"levels":{},"history":[{"day":20000,"level":3,"points":360,"uegoc":3600000,"status":"sent","hash":"0xcd"},{"day":20000,"level":0,"points":240,"uegoc":2400000,"status":"paid","hash":"0xab"}]}}"#
         let day = try JSONDecoder().decode(NodeLink.Day.self, from: Data(dayJson.utf8))
@@ -64,6 +72,7 @@ final class NodeLinkTests: XCTestCase {
         XCTAssertEqual(day.pointsPerEgoc, 100)
         XCTAssertEqual(day.me?.earned, 9_600_000)
         XCTAssertEqual(day.me?.capLeftUegoc, 40_400_000)
+        XCTAssertNil(day.me?.rank)
         XCTAssertEqual(day.me?.history.first?.level, 3)
         XCTAssertNotEqual(day.me?.history.first?.id, day.me?.history.last?.id)
         let solveJson = #"{"solved":true,"taps":30,"par":23,"stars":3,"points":240,"improved":true,"payout":{"uegoc":2400000,"status":"queued"},"coins":null,"me":{"address":"egot1a","points":240,"streak":0,"bonus_pct":0,"est_uegoc":2400000,"earned_uegoc":2400000,"cap_left_uegoc":47600000,"levels":{},"history":[]}}"#

@@ -42,6 +42,7 @@ public enum NodeLink {
 
     public struct Me: Codable, Equatable, Sendable {
         public let address: String
+        public let rank: Int?
         public let points: Int
         public let streak: Int
         public let bonusPct: Int
@@ -54,7 +55,7 @@ public enum NodeLink {
         public var earned: UInt64 { earnedUegoc ?? estUegoc }
 
         enum CodingKeys: String, CodingKey {
-            case address, points, streak, levels, history
+            case address, rank, points, streak, levels, history
             case bonusPct = "bonus_pct"
             case estUegoc = "est_uegoc"
             case earnedUegoc = "earned_uegoc"
@@ -106,7 +107,12 @@ public enum NodeLink {
     public struct Ranked: Codable, Equatable, Sendable, Identifiable {
         public let address: String
         public let points: Int
+        public let uegoc: UInt64?
         public var id: String { address }
+    }
+
+    public static func short(_ address: String) -> String {
+        address.count > 14 ? "\(address.prefix(6))...\(address.suffix(5))" : address
     }
 
     public struct Top: Codable, Equatable, Sendable {

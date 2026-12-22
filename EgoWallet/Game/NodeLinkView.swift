@@ -465,30 +465,69 @@ struct NodeLinkView: View {
             }
             if paying, let me = day.me {
                 Button { showPot = true } label: {
-                    HStack(spacing: 10) {
-                        chip("\(me.points.formatted()) pts", .white)
-                        chip("+\(Egoc.format(Double(me.earned), digits: 2)) EGOC today", NL.lime)
-                        chip("🔥 \(me.streak)d +\(me.bonusPct)%", .white)
-                        Spacer(minLength: 0)
+                    HStack(spacing: 6) {
+                        tile("WON TODAY", "\(Egoc.format(Double(me.earned), digits: 2)) EGOC", NL.lime, wide: true)
+                        tile("RANK", me.rank.map { "#\($0) of \(day.players)" } ?? "–", .white)
+                        tile("POINTS", me.points.formatted(), .white)
+                        tile("STREAK", "🔥\(me.streak)d", .white)
                     }
                 }
                 .buttonStyle(.plain)
+                if !top.isEmpty {
+                    rankRow
+                }
             }
         }
     }
 
-    private func chip(_ text: String, _ color: Color) -> some View {
-        Text(text)
-            .font(.system(.caption, design: .rounded).weight(.bold).monospacedDigit())
-            .foregroundStyle(color)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .contentTransition(.numericText())
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(NL.panel)
-            .overlay(Capsule().stroke(NL.line))
-            .clipShape(Capsule())
+    private func tile(_ label: String, _ value: String, _ color: Color, wide: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .font(.system(size: 9, weight: .bold))
+                .tracking(1)
+                .foregroundStyle(NL.dim)
+            Text(value)
+                .font(.system(.footnote, design: .rounded).weight(.heavy).monospacedDigit())
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .contentTransition(.numericText())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .layoutPriority(wide ? 1 : 0)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(wide ? AnyShapeStyle(NL.lime.opacity(0.1)) : AnyShapeStyle(NL.panel))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(wide ? NL.lime.opacity(0.35) : NL.line))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func medal(_ i: Int) -> String {
+        i < 3 ? ["🥇", "🥈", "🥉"][i] : "#\(i + 1)"
+    }
+
+    private var rankRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(Array(top.prefix(10).enumerated()), id: \.element.id) { i, p in
+                    let mine = p.address == model.address
+                    Button { showPot = true } label: {
+                        HStack(spacing: 4) {
+                            Text(medal(i)).font(.system(size: 11, weight: .bold))
+                            Text(NodeLink.short(p.address)).font(.system(size: 11, design: .monospaced))
+                            Text(p.points.formatted()).font(.system(size: 11, weight: .heavy, design: .rounded).monospacedDigit())
+                        }
+                        .foregroundStyle(mine ? Color(red: 0.04, green: 0.07, blue: 0.02) : NL.soft)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(mine ? AnyShapeStyle(NL.button) : AnyShapeStyle(NL.panel))
+                        .overlay(Capsule().stroke(mine ? Color.clear : NL.line))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 
     private var potSheet: some View {
@@ -794,29 +833,53 @@ struct NodeLinkView: View {
 
     private func topCard(_ day: NodeLink.Day) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("TOP PLAYERS TODAY").font(.caption2.weight(.bold)).tracking(2).foregroundStyle(NL.dim)
+            Text("HIGH SCORES TODAY").font(.caption2.weight(.bold)).tracking(2).foregroundStyle(NL.dim)
             if top.isEmpty {
                 Text("No one has played today yet. Be the first.").font(.footnote).foregroundStyle(NL.dim)
             }
-            ForEach(Array(top.prefix(10).enumerated()), id: \.element.id) { i, p in
+            ForEach(Array(top.prefix(20).enumerated()), id: \.element.id) { i, p in
                 let mine = p.address == model.address
                 HStack(spacing: 10) {
-                    Text(i < 3 ? ["🥇", "🥈", "🥉"][i] : "\(i + 1)")
+                    Text(medal(i))
                         .font(.footnote.weight(.bold))
                         .foregroundStyle(NL.dim)
-                        .frame(width: 24)
-                    Text(mine ? "You" : shortAddress(p.address))
-                        .font(.system(.footnote, design: .monospaced))
-                        .foregroundStyle(mine ? NL.lime : NL.soft)
-                        .lineLimit(1)
+                        .frame(width: 28)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(NodeLink.short(p.address))
+                            .font(.system(.footnote, design: .monospaced))
+                            .foregroundStyle(mine ? NL.lime : NL.soft)
+                            .lineLimit(1)
+                        if mine {
+                            Text("You").font(.caption2.weight(.bold)).foregroundStyle(NL.lime)
+                        }
+                    }
                     Spacer()
-                    Text(p.points.formatted())
-                        .font(.system(.subheadline, design: .rounded).weight(.bold).monospacedDigit())
-                        .foregroundStyle(.white)
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("\(p.points.formatted()) pts")
+                            .font(.system(.subheadline, design: .rounded).weight(.bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                        if let u = p.uegoc, u > 0 {
+                            Text("+\(Egoc.format(Double(u), digits: 2)) EGOC")
+                                .font(.caption2.weight(.bold).monospacedDigit())
+                                .foregroundStyle(NL.lime)
+                        }
+                    }
                 }
                 .padding(.vertical, 6)
                 .padding(.horizontal, 8)
                 .background(mine ? NL.lime.opacity(0.1) : .clear)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            if let me = day.me, let rank = me.rank, rank > min(20, top.count) {
+                HStack(spacing: 10) {
+                    Text("#\(rank)").font(.footnote.weight(.bold)).foregroundStyle(NL.dim).frame(width: 28)
+                    Text("You · \(NodeLink.short(me.address))").font(.system(.footnote, design: .monospaced)).foregroundStyle(NL.lime)
+                    Spacer()
+                    Text("\(me.points.formatted()) pts").font(.system(.subheadline, design: .rounded).weight(.bold).monospacedDigit()).foregroundStyle(.white)
+                }
+                .padding(.vertical, 6)
+                .padding(.horizontal, 8)
+                .background(NL.lime.opacity(0.1))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
@@ -1035,6 +1098,7 @@ struct NodeLinkView: View {
                     for wait in [6, 15, 30] {
                         try? await Task.sleep(for: .seconds(wait))
                         await refreshDay()
+                        await loadTop()
                         await model.refresh()
                     }
                 }
