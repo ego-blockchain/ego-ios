@@ -1,4 +1,9 @@
 import XCTest
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 @testable import EgoKit
 
 final class NodeLinkTests: XCTestCase {
@@ -97,5 +102,34 @@ final class NodeLinkTests: XCTestCase {
         XCTAssertEqual(NodeLinkPending(url: url).all().first?.moves, moves)
         book.replace([])
         XCTAssertTrue(NodeLinkPending(url: url).all().isEmpty)
+    }
+
+    private func digest(_ net: String, _ day: Int, _ count: Int) -> String {
+        var text = ""
+        for i in 0..<count {
+            let l = NodeLink.level(net: net, day: day, index: i)
+            text += ([l.w, l.h, l.hub, l.par] + l.tiles).map(String.init).joined(separator: ",") + "\n"
+        }
+        return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func testLevelsBuiltHereMatchTheGameServers() {
+        XCTAssertEqual(NodeLink.level(net: "testnet", day: 20810, index: 0), NodeLink.Level(id: 0, w: 4, h: 4, hub: 10, tiles: [1, 2, 9, 4, 6, 5, 7, 10, 12, 5, 7, 14, 4, 4, 5, 9], par: 26))
+        XCTAssertEqual(digest("testnet", 20810, 30), "dc90839e1e4a3bb64de6eda97e3e418a6aba69837a634ac79cf95e7b577c91fe")
+        XCTAssertEqual(digest("mainnet", 20820, 30), "24226bd60ff040f87405b8f56a847c5f96aa23a4b3ef6ef51c6a5d2bfdc4ce03")
+    }
+
+    func testALiteDayBuildsItsBoardsHere() throws {
+        let lite = #"{"net":"testnet","mode":"instant","open":true,"opens_at":0,"day":20810,"ends_at":1798070400,"game_wallet":"egot1x","pot_uegoc":1000000000,"cap_uegoc":50000000,"min_balance_uegoc":100000000,"players":0,"total_points":0,"level_rules":"nodelink/v2","level_count":12,"me":null}"#
+        let day = try JSONDecoder().decode(NodeLink.Day.self, from: Data(lite.utf8))
+        XCTAssertEqual(day.levels.count, 12)
+        XCTAssertEqual(day.levels[0].par, 26)
+        XCTAssertEqual(day.levels[11], NodeLink.level(net: "testnet", day: 20810, index: 11))
+        XCTAssertFalse(day.needsBoards)
+
+        let newer = lite.replacingOccurrences(of: "nodelink/v2", with: "nodelink/v3")
+        let unknown = try JSONDecoder().decode(NodeLink.Day.self, from: Data(newer.utf8))
+        XCTAssertTrue(unknown.levels.isEmpty)
+        XCTAssertTrue(unknown.needsBoards)
     }
 }

@@ -1,0 +1,90 @@
+import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
+
+extension NodeLink {
+    public static let levelRules = "nodelink/v2"
+
+    static let sizes: [(w: Int, h: Int)] = [(4, 4), (5, 5), (5, 5), (5, 6), (6, 6), (6, 7), (6, 8), (7, 8), (7, 8), (7, 9)]
+    static let moreSizes: [(w: Int, h: Int)] = [(6, 8), (7, 8), (6, 7), (7, 9), (7, 8), (6, 8), (7, 9)]
+
+    public static func size(at i: Int) -> (w: Int, h: Int) {
+        i < sizes.count ? sizes[i] : moreSizes[(i - sizes.count) % moreSizes.count]
+    }
+
+    struct LevelRand {
+        let label: String
+        var counter = 0
+        var block: [UInt8] = []
+        var at = 0
+
+        mutating func below(_ n: Int) -> Int {
+            if at + 4 > block.count {
+                block = Array(SHA256.hash(data: Data("\(label)/\(counter)".utf8)))
+                counter += 1
+                at = 0
+            }
+            let v = UInt32(block[at]) | UInt32(block[at + 1]) << 8 | UInt32(block[at + 2]) << 16 | UInt32(block[at + 3]) << 24
+            at += 4
+            return Int(v % UInt32(n))
+        }
+    }
+
+    static func tapsBetween(_ from: Int, _ to: Int) -> Int {
+        var m = from
+        for k in 0..<4 {
+            if m == to { return k }
+            m = rotate(m)
+        }
+        return 0
+    }
+
+    public static func level(net: String, day: Int, index i: Int) -> Level {
+        let (w, h) = size(at: i)
+        var rand = LevelRand(label: "ego/nodelink/v2/\(net)/\(day)/\(i)")
+        let n = w * h
+        let hub = (h / 2) * w + w / 2
+        var answer = Array(repeating: 0, count: n)
+        var inTree = Array(repeating: false, count: n)
+        inTree[hub] = true
+        var frontier: [(c: Int, d: Int)] = []
+        for d in 0..<4 {
+            if let t = neighbor(hub, d, w, h), !inTree[t] { frontier.append((hub, d)) }
+        }
+        for _ in 1..<n {
+            frontier = frontier.filter { f in
+                guard let t = neighbor(f.c, f.d, w, h) else { return false }
+                return !inTree[t]
+            }
+            let low = frontier.filter { degree(answer[$0.c]) < 3 }
+            let pool = low.isEmpty ? frontier : low
+            let pick = pool[rand.below(pool.count)]
+            guard let t = neighbor(pick.c, pick.d, w, h) else { continue }
+            answer[pick.c] |= dirs[pick.d].bit
+            answer[t] |= dirs[pick.d].back
+            inTree[t] = true
+            for d in 0..<4 {
+                if let u = neighbor(t, d, w, h), !inTree[u] { frontier.append((t, d)) }
+            }
+        }
+        var tiles = answer
+        repeat {
+            tiles = []
+            for m in answer {
+                var x = m
+                for _ in 0..<rand.below(4) { x = rotate(x) }
+                tiles.append(x)
+            }
+        } while solved(tiles, w: w, h: h, hub: hub)
+        var par = 0
+        for k in tiles.indices { par += tapsBetween(tiles[k], answer[k]) }
+        return Level(id: i, w: w, h: h, hub: hub, tiles: tiles, par: par)
+    }
+
+    public static func levels(net: String, day: Int, count: Int) -> [Level] {
+        (0..<max(0, min(count, 5000))).map { level(net: net, day: day, index: $0) }
+    }
+}

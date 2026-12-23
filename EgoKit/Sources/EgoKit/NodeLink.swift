@@ -81,6 +81,8 @@ public enum NodeLink {
         public let mode: String?
         public let leftUegoc: UInt64?
         public let pointsPerEgoc: Int?
+        public let levelRules: String?
+        public let levelCount: Int?
 
         public var instant: Bool { mode == "instant" }
 
@@ -93,7 +95,37 @@ public enum NodeLink {
             case totalPoints = "total_points"
             case leftUegoc = "left_uegoc"
             case pointsPerEgoc = "points_per_egoc"
+            case levelRules = "level_rules"
+            case levelCount = "level_count"
         }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            net = try c.decode(String.self, forKey: .net)
+            open = try c.decode(Bool.self, forKey: .open)
+            day = try c.decode(Int.self, forKey: .day)
+            endsAt = try c.decode(Int64.self, forKey: .endsAt)
+            potUegoc = try c.decode(UInt64.self, forKey: .potUegoc)
+            capUegoc = try c.decode(UInt64.self, forKey: .capUegoc)
+            minBalanceUegoc = try c.decode(UInt64.self, forKey: .minBalanceUegoc)
+            players = try c.decode(Int.self, forKey: .players)
+            totalPoints = try c.decode(Int.self, forKey: .totalPoints)
+            me = try c.decodeIfPresent(Me.self, forKey: .me)
+            mode = try c.decodeIfPresent(String.self, forKey: .mode)
+            leftUegoc = try c.decodeIfPresent(UInt64.self, forKey: .leftUegoc)
+            pointsPerEgoc = try c.decodeIfPresent(Int.self, forKey: .pointsPerEgoc)
+            levelRules = try c.decodeIfPresent(String.self, forKey: .levelRules)
+            levelCount = try c.decodeIfPresent(Int.self, forKey: .levelCount)
+            if let given = try c.decodeIfPresent([Level].self, forKey: .levels) {
+                levels = given
+            } else if levelRules == NodeLink.levelRules {
+                levels = NodeLink.levels(net: net, day: day, count: levelCount ?? 10)
+            } else {
+                levels = []
+            }
+        }
+
+        public var needsBoards: Bool { levels.isEmpty && (levelCount ?? 0) > 0 }
     }
 
     public struct Solve: Codable, Equatable, Sendable {
@@ -210,8 +242,14 @@ public enum NodeLink {
     }
 
     public static func day(net: EgoChain, address: String, session: URLSession = .shared) async throws -> Day {
+        let lite: Day = try await dayAnswer(net: net, address: address, lite: true, session: session)
+        if !lite.needsBoards { return lite }
+        return try await dayAnswer(net: net, address: address, lite: false, session: session)
+    }
+
+    static func dayAnswer(net: EgoChain, address: String, lite: Bool, session: URLSession) async throws -> Day {
         var parts = URLComponents()
-        parts.queryItems = [URLQueryItem(name: "net", value: net.rawValue), URLQueryItem(name: "address", value: address)]
+        parts.queryItems = [URLQueryItem(name: "net", value: net.rawValue), URLQueryItem(name: "address", value: address), URLQueryItem(name: "lite", value: lite ? "1" : "0")]
         return try decode(try await request("GET", "/game/day?" + (parts.percentEncodedQuery ?? ""), body: nil, session: session))
     }
 
