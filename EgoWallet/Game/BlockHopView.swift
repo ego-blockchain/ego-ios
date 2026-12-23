@@ -15,6 +15,13 @@ enum GameKind: String, CaseIterable {
         case .blockHop: "Block Hop"
         }
     }
+
+    var icon: String {
+        switch self {
+        case .nodeLink: "🧩"
+        case .blockHop: "🟢"
+        }
+    }
 }
 
 /// The Game tab: Node Link and Block Hop, with a switch between them at the top.
@@ -42,13 +49,16 @@ struct GamePicker: View {
                     Haptics.tap()
                     selection = kind
                 } label: {
-                    Text(kind.title)
-                        .font(.system(.subheadline, design: .rounded, weight: .heavy))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(on ? AnyShapeStyle(NL.button) : AnyShapeStyle(NL.panel), in: Capsule())
-                        .overlay(Capsule().stroke(on ? Color.clear : NL.line))
-                        .foregroundStyle(on ? NL.ink : NL.soft)
+                    HStack(spacing: 5) {
+                        Text(kind.icon).font(.subheadline)
+                        Text(kind.title)
+                    }
+                    .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(on ? AnyShapeStyle(NL.button) : AnyShapeStyle(NL.panel), in: Capsule())
+                    .overlay(Capsule().stroke(on ? Color.clear : NL.line))
+                    .foregroundStyle(on ? NL.ink : NL.soft)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])

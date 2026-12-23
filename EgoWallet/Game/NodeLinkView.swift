@@ -193,7 +193,7 @@ struct NodeLinkBoard: View {
     let level: NodeLink.Level
     let turns: [Int]
     let dist: [Int]
-    let celebrate: Bool
+    let wave: Int
     let onTap: (Int) -> Void
 
     var body: some View {
@@ -213,9 +213,17 @@ struct NodeLinkBoard: View {
                                 hub: i == level.hub,
                                 size: size
                             )
-                            .scaleEffect(celebrate ? 1.1 : 1)
-                            .brightness(celebrate ? 0.18 : 0)
-                            .animation(.spring(response: 0.28, dampingFraction: 0.45).delay(Double(max(i < dist.count ? dist[i] : 0, 0)) * 0.045), value: celebrate)
+                            .keyframeAnimator(initialValue: 0.0, trigger: wave) { content, glow in
+                                content
+                                    .brightness(glow)
+                                    .saturation(1 + glow * 1.2)
+                            } keyframes: { _ in
+                                KeyframeTrack {
+                                    LinearKeyframe(0, duration: max(0.001, Double(max(i < dist.count ? dist[i] : 0, 0)) * 0.055))
+                                    CubicKeyframe(0.42, duration: 0.245)
+                                    CubicKeyframe(0, duration: 0.455)
+                                }
+                            }
                             .contentShape(Rectangle())
                             .onTapGesture { onTap(i) }
                         }
@@ -247,7 +255,106 @@ struct StarRow: View {
                     .animation(.spring(response: 0.35, dampingFraction: 0.5).delay(0.25 + Double(i) * 0.22), value: shown)
             }
         }
-        .onAppear { if pop { shown = true } }
+        .onAppear {
+            guard pop else { return }
+            shown = true
+            for i in 0..<min(stars, 3) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25 + Double(i) * 0.22) {
+                    UIImpactFeedbackGenerator(style: i == 2 ? .medium : .light).impactOccurred()
+                }
+            }
+        }
+    }
+}
+
+struct ConfettiBurst: View {
+    private struct Bit {
+        let x: CGFloat
+        let dx: CGFloat
+        let dy: CGFloat
+        let spin: Double
+        let color: Color
+        let delay: Double
+    }
+
+    @State private var bits: [Bit] = (0..<36).map { i in
+        Bit(
+            x: 0.5 + CGFloat.random(in: -0.1...0.1),
+            dx: CGFloat.random(in: -260...260),
+            dy: -120 - CGFloat.random(in: 0...260),
+            spin: Double.random(in: -450...450),
+            color: [NL.lime, NL.mint, NL.gold, Color(red: 0.9, green: 1, blue: 0.984)][i % 4],
+            delay: Double.random(in: 0...0.12)
+        )
+    }
+    @State private var start = Date()
+    @State private var done = false
+
+    var body: some View {
+        TimelineView(.animation(paused: done)) { timeline in
+            let t = timeline.date.timeIntervalSince(start)
+            Canvas { ctx, size in
+                for b in bits {
+                    let k = min(1, max(0, (t - b.delay) / 1.6))
+                    guard k < 1 else { continue }
+                    let e = 1 - pow(1 - k, 2.2)
+                    let m = CGFloat(e)
+                    var c = ctx
+                    c.translateBy(x: size.width * b.x + b.dx * m, y: size.height * 0.55 + b.dy * m)
+                    c.rotate(by: .degrees(b.spin * e))
+                    c.opacity = 1 - e
+                    c.fill(Path(roundedRect: CGRect(x: -4, y: -6, width: 8, height: 12), cornerRadius: 2), with: .color(b.color))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .task {
+            try? await Task.sleep(for: .seconds(1.9))
+            done = true
+        }
+    }
+}
+
+private struct CountUpValue: View, Animatable {
+    var value: Double
+
+    var animatableData: Double {
+        get { value }
+        set { value = newValue }
+    }
+
+    var body: some View {
+        Text("+\(Int(value.rounded()).formatted())")
+    }
+}
+
+struct CountUpPoints: View {
+    let target: Int
+    @State private var shown: Double = 0
+
+    var body: some View {
+        CountUpValue(value: shown)
+            .onAppear { run() }
+            .onChange(of: target) { run() }
+    }
+
+    private func run() {
+        withAnimation(.timingCurve(0.33, 1, 0.68, 1, duration: 0.9)) { shown = Double(target) }
+    }
+}
+
+struct PopIn: ViewModifier {
+    var delay: Double = 0
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(shown ? 1 : 0.2)
+            .rotationEffect(.degrees(shown ? 0 : -25))
+            .opacity(shown ? 1 : 0)
+            .onAppear {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.55).delay(delay)) { shown = true }
+            }
     }
 }
 
@@ -283,7 +390,7 @@ struct NodeLinkView: View {
     @State private var progress = Progress(turns: [], moves: [])
     @State private var result: GameResult?
     @State private var sending = false
-    @State private var celebrate = false
+    @State private var wave = 0
     @State private var local: [Int: Int] = [:]
     @State private var intro = !UserDefaults.standard.bool(forKey: "nodelink.intro.v2")
     private let introKey = "nodelink.intro.v2"
@@ -676,21 +783,33 @@ struct NodeLinkView: View {
             }
             .frame(height: 4)
             ZStack {
-                NodeLinkBoard(level: level, turns: progress.turns, dist: dist, celebrate: celebrate) { i in tap(i) }
+                NodeLinkBoard(level: level, turns: progress.turns, dist: dist, wave: wave) { i in tap(i) }
                     .id("\(day.day)-\(level.id)")
                     .padding(4)
                     .background(
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .fill(RadialGradient(colors: [NL.lime.opacity(0.07), NL.ink], center: .center, startRadius: 0, endRadius: 320))
+                            .shadow(color: solved ? NL.lime.opacity(0.35) : .black.opacity(0.5), radius: solved ? 24 : 18)
+                            .animation(.easeOut(duration: 0.4), value: solved)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .stroke(solved ? NL.lime.opacity(0.5) : NL.line, lineWidth: solved ? 1.5 : 1)
+                            .animation(.easeOut(duration: 0.4), value: solved)
                     )
-                    .shadow(color: solved ? NL.lime.opacity(0.35) : .black.opacity(0.5), radius: solved ? 24 : 18)
+                    .overlay {
+                        if let result, result.level == level.id {
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .fill(Color.black.opacity(0.55))
+                                .transition(.opacity)
+                        }
+                    }
                 if let result, result.level == level.id {
+                    ConfettiBurst()
+                        .clipped()
+                        .transition(.identity)
                     resultCard(result, level, last: idx == day.levels.count - 1)
-                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                        .transition(.asymmetric(insertion: .offset(y: 14).combined(with: .opacity), removal: .opacity))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -735,10 +854,9 @@ struct NodeLinkView: View {
             } else if let error = r.error {
                 Text(error).font(.footnote).foregroundStyle(Brand.warning).multilineTextAlignment(.center)
             } else {
-                Text("+\(r.points.formatted())")
+                CountUpPoints(target: r.points)
                     .font(.system(size: 44, weight: .black, design: .rounded).monospacedDigit())
                     .foregroundStyle(.white)
-                    .contentTransition(.numericText(value: Double(r.points)))
                 Text(r.practice ? "practice points" : r.improved ? "points · new best" : "points · your best here is higher")
                     .font(.caption)
                     .foregroundStyle(NL.soft)
@@ -754,6 +872,7 @@ struct NodeLinkView: View {
                     .background(NL.button)
                     .clipShape(Capsule())
                     .shadow(color: NL.lime.opacity(0.5), radius: 10)
+                    .modifier(PopIn(delay: 0.7))
                 }
                 if let note = r.coinNote {
                     Text(note).font(.caption).foregroundStyle(Brand.warning).multilineTextAlignment(.center)
@@ -784,8 +903,7 @@ struct NodeLinkView: View {
             .padding(.top, 4)
         }
         .padding(20)
-        .background(.ultraThinMaterial.opacity(0.6))
-        .background(NL.panel.opacity(0.92))
+        .background(LinearGradient(colors: [Color(red: 0.051, green: 0.078, blue: 0.067), Color(red: 0.031, green: 0.047, blue: 0.039)], startPoint: .top, endPoint: .bottom))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(NL.lime.opacity(0.25)))
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .padding(18)
@@ -1062,7 +1180,6 @@ struct NodeLinkView: View {
     private func select(_ i: Int) {
         guard let day, day.levels.indices.contains(i), unlocked(i) else { return }
         withAnimation { result = nil }
-        celebrate = false
         idx = i
         loadProgress()
     }
@@ -1080,11 +1197,10 @@ struct NodeLinkView: View {
         online = nowOnline
         if solved {
             Haptics.success()
-            celebrate = true
+            wave += 1
             let moves = progress.moves
             Task {
-                try? await Task.sleep(for: .milliseconds(650))
-                celebrate = false
+                try? await Task.sleep(for: .milliseconds(750))
                 await finish(level, moves)
             }
         }
@@ -1114,19 +1230,18 @@ struct NodeLinkView: View {
             UserDefaults.standard.set(data, forKey: localKey())
         }
         if !paying {
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
+            withAnimation(.easeOut(duration: 0.5)) {
                 result = GameResult(level: level.id, stars: stars, points: NodeLink.points(level, stars: stars, bonusPct: 0), improved: true, practice: true)
             }
             return
         }
         sending = true
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
+        withAnimation(.easeOut(duration: 0.5)) {
             result = GameResult(level: level.id, stars: stars, points: 0, improved: false, practice: false)
         }
         do {
             let r = try await NodeLink.solve(net: net, address: model.address, day: day.day, level: level.id, moves: moves)
             self.day?.me = r.me
-            sending = false
             let coins = r.payout?.uegoc
             var note: String?
             switch r.coins {
@@ -1135,7 +1250,8 @@ struct NodeLinkView: View {
             default:
                 note = nil
             }
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+            withAnimation(.easeOut(duration: 0.3)) {
+                sending = false
                 result = GameResult(level: level.id, stars: r.stars, points: r.points, improved: r.improved, practice: false, me: r.me, coins: coins, coinNote: note)
             }
             if coins != nil { Haptics.success() }
