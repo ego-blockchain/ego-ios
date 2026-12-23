@@ -83,8 +83,10 @@ public enum NodeLink {
         public let pointsPerEgoc: Int?
         public let levelRules: String?
         public let levelCount: Int?
+        public let paidUegoc: UInt64?
 
         public var instant: Bool { mode == "instant" }
+        public var noPot: Bool { potUegoc == 0 }
 
         enum CodingKeys: String, CodingKey {
             case net, open, day, players, levels, me, mode
@@ -97,6 +99,7 @@ public enum NodeLink {
             case pointsPerEgoc = "points_per_egoc"
             case levelRules = "level_rules"
             case levelCount = "level_count"
+            case paidUegoc = "paid_uegoc"
         }
 
         public init(from decoder: Decoder) throws {
@@ -116,6 +119,7 @@ public enum NodeLink {
             pointsPerEgoc = try c.decodeIfPresent(Int.self, forKey: .pointsPerEgoc)
             levelRules = try c.decodeIfPresent(String.self, forKey: .levelRules)
             levelCount = try c.decodeIfPresent(Int.self, forKey: .levelCount)
+            paidUegoc = try c.decodeIfPresent(UInt64.self, forKey: .paidUegoc)
             if let given = try c.decodeIfPresent([Level].self, forKey: .levels) {
                 levels = given
             } else if levelRules == NodeLink.levelRules {

@@ -30,12 +30,14 @@ final class GameChainTests: XCTestCase {
         XCTAssertFalse(tx.dilithiumSignature.isEmpty)
     }
 
+    let ecosystem = "egot1ecosystem" + String(repeating: "0", count: 31)
+
     var viewJSON: String {
         """
-        {"on":true,"net":"testnet","day":20810,"pool":"\(pool)","pool_uegoc":900000000,"min_payout_uegoc":100000,
+        {"on":true,"net":"testnet","day":20810,"pool":"\(ecosystem)","pool_uegoc":900000000,"min_payout_uegoc":100000,
          "seed":{"height":10,"hash":"0a","ts":1798000000},
          "day_info":{"net":"testnet","mode":"chain","open":true,"opens_at":0,"day":20810,"ends_at":1798070400,
-           "game_wallet":"\(pool)","pot_uegoc":1000000000,"left_uegoc":1000000000,"cap_uegoc":50000000,
+           "game_wallet":"\(ecosystem)","pot_uegoc":0,"left_uegoc":900000000,"paid_uegoc":0,"cap_uegoc":50000000,
            "points_per_egoc":100,"min_balance_uegoc":100000000,"players":0,"total_points":0,"unlimited":true,
            "level_rules":"nodelink/v2","level_count":10,
            "me":{"address":"egot1kim","rank":null,"points":0,"streak":0,"bonus_pct":0,"est_uegoc":0,"earned_uegoc":0,
@@ -65,5 +67,18 @@ final class GameChainTests: XCTestCase {
         let climb = GameChain.hopResult(view: v, metres: 91, balance: 500_000_000)
         XCTAssertEqual(climb.payout?.uegoc, 910_000)
         XCTAssertEqual(climb.me.points, 91)
+    }
+
+    func testThereIsNoDailyPotOnlyTheEcosystemPool() throws {
+        let v = try JSONDecoder().decode(GameChain.View.self, from: Data(viewJSON.utf8))
+        XCTAssertTrue(v.dayInfo.noPot)
+        XCTAssertEqual(v.dayInfo.paidUegoc, 0)
+        XCTAssertEqual(v.pool, ecosystem)
+        let level = v.dayInfo.levels[0]
+        let dry = viewJSON.replacingOccurrences(of: "900000000", with: "50000")
+        let empty = try JSONDecoder().decode(GameChain.View.self, from: Data(dry.utf8))
+        let won = GameChain.solve(view: empty, level: level, moves: Array(repeating: 0, count: level.par), balance: 500_000_000)
+        XCTAssertNil(won.payout)
+        XCTAssertEqual(won.coins, "pool_empty")
     }
 }

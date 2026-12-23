@@ -914,16 +914,29 @@ struct NodeLinkView: View {
         let earned = day.me?.earned ?? 0
         let share = day.capUegoc > 0 ? Double(earned) / Double(day.capUegoc) : 0
         return VStack(alignment: .leading, spacing: 10) {
-            Text("COINS LEFT TODAY").font(.caption2.weight(.bold)).tracking(2).foregroundStyle(NL.dim)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(Egoc.format(Double(day.leftUegoc ?? day.potUegoc), digits: 0))
-                    .font(.system(size: 32, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("of \(Egoc.format(Double(day.potUegoc), digits: 0)) EGOC").font(.headline.weight(.heavy)).foregroundStyle(NL.lime)
+            if day.noPot {
+                Text("PAID TODAY").font(.caption2.weight(.bold)).tracking(2).foregroundStyle(NL.dim)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(Egoc.format(Double(day.paidUegoc ?? 0), digits: 0))
+                        .font(.system(size: 32, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text("EGOC to all players").font(.headline.weight(.heavy)).foregroundStyle(NL.lime)
+                }
+                Text("\(day.pointsPerEgoc ?? 100) points = 1 EGOC, sent after every win · max \(Egoc.format(Double(day.capUegoc), digits: 0)) EGOC per wallet a day · paid from the Ecosystem pool, no daily pot")
+                    .font(.caption)
+                    .foregroundStyle(NL.dim)
+            } else {
+                Text("COINS LEFT TODAY").font(.caption2.weight(.bold)).tracking(2).foregroundStyle(NL.dim)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(Egoc.format(Double(day.leftUegoc ?? day.potUegoc), digits: 0))
+                        .font(.system(size: 32, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text("of \(Egoc.format(Double(day.potUegoc), digits: 0)) EGOC").font(.headline.weight(.heavy)).foregroundStyle(NL.lime)
+                }
+                Text("\(day.pointsPerEgoc ?? 100) points = 1 EGOC, sent after every win · max \(Egoc.format(Double(day.capUegoc), digits: 0)) EGOC per wallet a day · new coins at 00:00 UTC")
+                    .font(.caption)
+                    .foregroundStyle(NL.dim)
             }
-            Text("\(day.pointsPerEgoc ?? 100) points = 1 EGOC, sent after every win · max \(Egoc.format(Double(day.capUegoc), digits: 0)) EGOC per wallet a day · new coins at 00:00 UTC")
-                .font(.caption)
-                .foregroundStyle(NL.dim)
             HStack(spacing: 8) {
                 stat("Players", "\(day.players)", .white)
                 stat("All points", day.totalPoints.formatted(), .white)
@@ -1108,7 +1121,7 @@ struct NodeLinkView: View {
                     introFigure(Egoc.format(Double(day.capUegoc), digits: 0), "EGOC most a day, both games")
                     introFigure("+50%", "after 5 days in a row")
                 }
-                Text("\(Int(perEgoc)) points = 1 EGOC · levels never run out · needs \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC in the wallet · \(Egoc.format(Double(day.potUegoc), digits: 0)) EGOC pot a day, shared with Block Hop")
+                Text("\(Int(perEgoc)) points = 1 EGOC · levels never run out · needs \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC in the wallet · \(day.noPot ? "paid from the Ecosystem pool, no daily pot" : "\(Egoc.format(Double(day.potUegoc), digits: 0)) EGOC pot a day, shared with Block Hop")")
                     .font(.caption)
                     .foregroundStyle(NL.dim)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1247,6 +1260,7 @@ struct NodeLinkView: View {
             switch r.coins {
             case "cap_reached": note = "You reached today's coin limit. Points still count for the top list."
             case "pot_empty": note = "Today's coins are all given out. New coins at 00:00 UTC."
+            case "pool_empty": note = "The Ecosystem pool has no coins left."
             case "low_balance": note = "Hold 100 EGOC in this wallet to get coins. Points still count."
             default:
                 note = nil

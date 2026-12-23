@@ -273,6 +273,7 @@ final class HopEngine: NSObject, ObservableObject {
                 switch r.coins {
                 case "cap_reached": note = "You reached today's coin limit."
                 case "pot_empty": note = "Today's coins are all given out. New coins at 00:00 UTC."
+                case "pool_empty": note = "The Ecosystem pool has no coins left."
                 case "low_balance": note = "Hold 100 EGOC in this wallet to get coins."
                 case "too_small": note = "Climb higher to earn coins: 10 m or more."
                 default: break
@@ -513,7 +514,9 @@ struct BlockHopView: View {
                         let left = me.capLeftUegoc ?? (day.capUegoc > me.earned ? day.capUegoc - me.earned : 0)
                         earnRow("Today", "\(Egoc.format(Double(me.earned), digits: 2)) earned · \(Egoc.format(Double(left), digits: 2)) left")
                     }
-                    if let potLeft = day.leftUegoc {
+                    if day.noPot {
+                        earnRow("Paid by", "the Ecosystem pool, no daily pot")
+                    } else if let potLeft = day.leftUegoc {
                         earnRow("Pot", "\(Egoc.format(Double(potLeft), digits: 0)) of \(Egoc.format(Double(day.potUegoc), digits: 0)) EGOC left today, shared with Node Link")
                     }
                     if let balance = model.balance, balance < day.minBalanceUegoc {
@@ -521,7 +524,7 @@ struct BlockHopView: View {
                             .font(.footnote).foregroundStyle(Brand.warning)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text("Your wallet needs \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC or more to receive coins. New pot every day at 00:00 UTC.")
+                        Text("Your wallet needs \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC or more to receive coins.\(day.noPot ? "" : " New pot every day at 00:00 UTC.")")
                             .font(.caption).foregroundStyle(NL.dim)
                             .fixedSize(horizontal: false, vertical: true)
                     }
