@@ -53,8 +53,10 @@ struct GamePicker: View {
                         Text(kind.icon).font(.subheadline)
                         Text(kind.title)
                     }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .font(.system(.subheadline, design: .rounded, weight: .heavy))
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 9)
                     .background(on ? AnyShapeStyle(NL.button) : AnyShapeStyle(NL.panel), in: Capsule())
                     .overlay(Capsule().stroke(on ? Color.clear : NL.line))
@@ -64,6 +66,7 @@ struct GamePicker: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
+        .layoutPriority(1)
     }
 }
 

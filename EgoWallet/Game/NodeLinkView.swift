@@ -455,7 +455,7 @@ struct NodeLinkView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if inTab, let games {
-                HStack(spacing: 18) {
+                HStack(spacing: 14) {
                     GamePicker(selection: games)
                     Spacer(minLength: 0)
                     if paying { trophyButton }
