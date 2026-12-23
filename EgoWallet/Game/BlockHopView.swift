@@ -131,6 +131,8 @@ final class HopEngine: NSObject, ObservableObject {
     var viewHeight: Double = 700
     var onOver: (BlockHop) -> Void = { _ in }
     var onPaid: () -> Void = {}
+    var starter: (EgoChain, String) async throws -> NodeLink.HopRun = { try await NodeLink.hopStart(net: $0, address: $1) }
+    var finisher: (EgoChain, String, String, HopInputs) async throws -> NodeLink.HopResult = { try await NodeLink.hopFinish(net: $0, address: $1, run: $2, inputs: $3) }
     private var link: CADisplayLink?
     private var last: CFTimeInterval = 0
     private var pending: Double = 0
@@ -153,7 +155,7 @@ final class HopEngine: NSObject, ObservableObject {
         var seed = UInt64.random(in: 1...UInt64.max)
         if earning && !address.isEmpty {
             do {
-                let r = try await NodeLink.hopStart(net: net, address: address)
+                let r = try await starter(net, address)
                 if let s = r.seedValue {
                     seed = s
                     run = r
@@ -259,11 +261,11 @@ final class HopEngine: NSObject, ObservableObject {
         }
         self.run = nil
         let runs = inputs
-        let (net, address) = (net, address)
+        let (net, address, finisher) = (net, address, finisher)
         coins = .sending
         Task {
             do {
-                let r = try await NodeLink.hopFinish(net: net, address: address, run: run.run, inputs: runs)
+                let r = try await finisher(net, address, run.run, runs)
                 me = r.me
                 ranks = r.rank
                 var note: String?
@@ -271,6 +273,7 @@ final class HopEngine: NSObject, ObservableObject {
                 switch r.coins {
                 case "cap_reached": note = "You reached today's coin limit."
                 case "pot_empty": note = "Today's coins are all given out. New coins at 00:00 UTC."
+                case "low_balance": note = "Hold 100 EGOC in this wallet to get coins."
                 case "too_small": note = "Climb higher to earn coins: 10 m or more."
                 default: break
                 }
@@ -350,11 +353,14 @@ struct BlockHopView: View {
                     await loadDay()
                 }
             }
+            let m = model
+            engine.starter = { net, _ in try await m.gameHopStart(net: net) }
+            engine.finisher = { net, _, run, inputs in try await m.gameHopFinish(net: net, run: run, inputs: inputs) }
         }
         .onDisappear { engine.pause() }
         .task { await loadDay() }
         .sheet(isPresented: $showTop) {
-            HopTopSheet(address: model.address)
+            HopTopSheet(address: model.address, fetch: { [m = model] in try await m.gameHopTop(net: EgoNetwork.current) })
                 .presentationDetents([.medium, .large])
                 .presentationBackground(NL.ink)
         }
@@ -543,7 +549,7 @@ struct BlockHopView: View {
 
     private func loadDay() async {
         guard earning, !model.address.isEmpty else { return }
-        if let d = try? await NodeLink.day(net: EgoNetwork.current, address: model.address) { day = d }
+        if let d = try? await model.gameDay(net: EgoNetwork.current) { day = d }
     }
 
     private var pausedCard: some View {
@@ -1088,6 +1094,7 @@ private enum HopScenery {
 /// Block Hop's top lists: the best run of each player today and of all time.
 struct HopTopSheet: View {
     let address: String
+    let fetch: () async throws -> NodeLink.HopTop
     @State private var top: NodeLink.HopTop?
     @State private var problem: String?
     @State private var ever = false
@@ -1176,7 +1183,7 @@ struct HopTopSheet: View {
 
     private func load() async {
         do {
-            top = try await NodeLink.hopTop(net: EgoNetwork.current, address: address)
+            top = try await fetch()
             problem = nil
         } catch {
             let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

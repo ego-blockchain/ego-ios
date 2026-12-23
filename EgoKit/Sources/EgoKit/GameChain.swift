@@ -1,0 +1,161 @@
+import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
+
+public enum GameChain {
+    public static let txType = "game_claim"
+    public static let nodeLink = "nodelink"
+    public static let hop = "hop"
+    static let memoDomain = "ego/game-claim/v1:"
+
+    public static func poolAddress(_ net: EgoChain = EgoNetwork.current) -> String {
+        net.prefix + "gamepool" + String(repeating: "0", count: 32)
+    }
+
+    public static func memo(body: String) -> String {
+        "game:" + String(Blake3.hex(memoDomain + body).prefix(32))
+    }
+
+    public static func nodeLinkBody(day: Int, level: Int, moves: [Int]) -> String {
+        let bytes = Data(moves.map { UInt8(clamping: $0) })
+        return "{\"game\":\"\(nodeLink)\",\"day\":\(day),\"level\":\(level),\"moves\":\"\(bytes.base64EncodedString())\"}"
+    }
+
+    public static func hopBody(day: Int, from: UInt64, packed: String) -> String {
+        "{\"game\":\"\(hop)\",\"day\":\(day),\"from\":\(from),\"packed\":\"\(packed)\"}"
+    }
+
+    public static func claim(
+        key: EgoKey,
+        body: String,
+        nonce: UInt64,
+        fee: UInt64,
+        version: Int = 3,
+        timestamp: Int64 = Int64(Date().timeIntervalSince1970)
+    ) throws -> SignedTransaction {
+        var tx = try Transactions.sign(key: key, to: poolAddress(), amount: 0, nonce: nonce, fee: fee,
+                                       memo: memo(body: body), txType: txType, timestamp: timestamp, version: max(3, version))
+        tx.callArgs = body
+        return tx
+    }
+
+    public static func hopSeed(net: EgoChain, address: String, blockHash: String) -> UInt64 {
+        let d = Array(SHA256.hash(data: Data("ego/blockhop/v1/\(net.rawValue)/\(address)/\(blockHash)".utf8)))
+        var v: UInt64 = 0
+        for i in 0..<8 { v |= UInt64(d[i]) << (8 * UInt64(i)) }
+        return v
+    }
+
+    public static func run(from height: UInt64, seed: UInt64) -> String { "chain:\(height):\(seed)" }
+
+    public static func height(ofRun run: String) -> UInt64? {
+        let parts = run.split(separator: ":")
+        guard parts.count == 3, parts[0] == "chain" else { return nil }
+        return UInt64(parts[1])
+    }
+
+    public static func seed(ofRun run: String) -> UInt64? {
+        let parts = run.split(separator: ":")
+        guard parts.count == 3, parts[0] == "chain" else { return nil }
+        return UInt64(parts[2])
+    }
+
+    public static func hopRun(from block: SeedBlock, net: EgoChain, address: String) -> NodeLink.HopRun {
+        let seed = hopSeed(net: net, address: address, blockHash: block.hash)
+        return NodeLink.HopRun(run: run(from: block.height, seed: seed), seed: String(seed), paying: true)
+    }
+
+    public struct SeedBlock: Codable, Equatable, Sendable {
+        public let height: UInt64
+        public let hash: String
+        public let ts: Int64
+    }
+
+    public struct View: Decodable, Sendable {
+        public let on: Bool
+        public let day: Int
+        public let pool: String
+        public let poolUegoc: UInt64
+        public let minPayoutUegoc: UInt64
+        public let seed: SeedBlock?
+        public let dayInfo: NodeLink.Day
+        public let topInfo: NodeLink.Top
+        public let hopTopInfo: NodeLink.HopTop
+
+        enum CodingKeys: String, CodingKey {
+            case on, day, pool, seed
+            case poolUegoc = "pool_uegoc"
+            case minPayoutUegoc = "min_payout_uegoc"
+            case dayInfo = "day_info"
+            case topInfo = "top_info"
+            case hopTopInfo = "hop_top_info"
+        }
+    }
+
+    public struct Outcome: Equatable, Sendable {
+        public let improved: Bool
+        public let payout: UInt64
+        public let coins: String?
+        public let me: NodeLink.Me
+    }
+
+    public static func project(view: View, level: Int?, points: Int, stars: Int, taps: Int, balance: UInt64?) -> Outcome {
+        let day = view.dayInfo
+        let me = day.me ?? NodeLink.Me(address: "", rank: nil, points: 0, streak: 0, bonusPct: 0, estUegoc: 0, earnedUegoc: 0,
+                                       capLeftUegoc: day.capUegoc, levels: [:], history: [])
+        var levels = me.levels
+        var total = me.points
+        var improved = true
+        if let level {
+            let prior = levels[String(level)]
+            improved = prior.map { points > $0.points } ?? true
+            if improved {
+                total += points - (prior?.points ?? 0)
+                levels[String(level)] = NodeLink.Score(points: points, stars: stars, taps: taps)
+            }
+        } else {
+            total += points
+        }
+        let owed = me.earned
+        let perEgoc = UInt64(max(1, day.pointsPerEgoc ?? 100))
+        let target = min(day.capUegoc, UInt64(max(0, total)) * 1_000_000 / perEgoc)
+        let left = min(day.leftUegoc ?? day.potUegoc, view.poolUegoc)
+        let due = target > owed ? min(target - owed, left) : 0
+        let rich = balance.map { $0 >= day.minBalanceUegoc } ?? true
+        let pays = due >= view.minPayoutUegoc && rich
+        let coins: String? = pays ? nil
+            : owed >= day.capUegoc ? "cap_reached"
+            : left < view.minPayoutUegoc ? "pot_empty"
+            : !rich ? "low_balance"
+            : nil
+        let earned = owed + (pays ? due : 0)
+        let next = NodeLink.Me(address: me.address, rank: me.rank, points: total, streak: me.streak, bonusPct: me.bonusPct,
+                               estUegoc: earned, earnedUegoc: earned, capLeftUegoc: day.capUegoc > earned ? day.capUegoc - earned : 0,
+                               levels: levels, history: me.history)
+        return Outcome(improved: improved, payout: pays ? due : 0, coins: coins, me: next)
+    }
+
+    public static func solve(view: View, level: NodeLink.Level, moves: [Int], balance: UInt64?) -> NodeLink.Solve {
+        let stars = NodeLink.stars(taps: moves.count, par: level.par)
+        let points = NodeLink.points(level, stars: stars, bonusPct: view.dayInfo.me?.bonusPct ?? 0)
+        let o = project(view: view, level: level.id, points: points, stars: stars, taps: moves.count, balance: balance)
+        return NodeLink.Solve(solved: true, taps: moves.count, stars: stars, points: points, improved: o.improved, me: o.me,
+                              payout: o.payout > 0 ? NodeLink.Granted(uegoc: o.payout, status: "sent") : nil, coins: o.coins)
+    }
+
+    public static func hopResult(view: View, metres: Int, balance: UInt64?) -> NodeLink.HopResult {
+        let o = project(view: view, level: nil, points: metres, stars: 0, taps: 0, balance: balance)
+        return NodeLink.HopResult(metres: metres, points: metres, paying: true,
+                                  payout: o.payout > 0 ? NodeLink.Granted(uegoc: o.payout, status: "sent") : nil,
+                                  coins: o.coins, rank: view.hopTopInfo.me, me: o.me)
+    }
+}
+
+extension GatewayClient {
+    public func gameView(of address: String) async throws -> GameChain.View {
+        try await call("game.view", ["address": address])
+    }
+}

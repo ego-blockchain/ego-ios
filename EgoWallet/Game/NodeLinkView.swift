@@ -1240,13 +1240,14 @@ struct NodeLinkView: View {
             result = GameResult(level: level.id, stars: stars, points: 0, improved: false, practice: false)
         }
         do {
-            let r = try await NodeLink.solve(net: net, address: model.address, day: day.day, level: level.id, moves: moves)
+            let r = try await model.gameSolve(net: net, day: day.day, level: level.id, moves: moves)
             self.day?.me = r.me
             let coins = r.payout?.uegoc
             var note: String?
             switch r.coins {
             case "cap_reached": note = "You reached today's coin limit. Points still count for the top list."
             case "pot_empty": note = "Today's coins are all given out. New coins at 00:00 UTC."
+            case "low_balance": note = "Hold 100 EGOC in this wallet to get coins. Points still count."
             default:
                 note = nil
             }
@@ -1280,7 +1281,7 @@ struct NodeLinkView: View {
     private func load() async {
         await flushPending()
         do {
-            let d = try await NodeLink.day(net: net, address: model.address)
+            let d = try await model.gameDay(net: net)
             let newDay = d.day != day?.day
             day = d
             problem = nil
@@ -1304,11 +1305,11 @@ struct NodeLinkView: View {
 
     private func loadTop() async {
         guard paying else { return }
-        if let t = try? await NodeLink.top(net: net) { top = t.top }
+        if let t = try? await model.gameTop(net: net) { top = t.top }
     }
 
     private func refreshDay() async {
-        guard let d = try? await NodeLink.day(net: net, address: model.address), d.day == day?.day else { return }
+        guard let d = try? await model.gameDay(net: net), d.day == day?.day else { return }
         day = d
     }
 
@@ -1320,7 +1321,7 @@ struct NodeLinkView: View {
         for p in list {
             guard let chain = EgoChain(rawValue: p.net) else { continue }
             do {
-                _ = try await NodeLink.solve(net: chain, address: model.address, day: p.day, level: p.level, moves: p.moves)
+                _ = try await model.gameSolve(net: chain, day: p.day, level: p.level, moves: p.moves)
             } catch NodeLink.Failure.offline {
                 left.append(p)
             } catch {}

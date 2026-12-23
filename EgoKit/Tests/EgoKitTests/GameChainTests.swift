@@ -1,0 +1,69 @@
+import XCTest
+@testable import EgoKit
+
+final class GameChainTests: XCTestCase {
+    let pool = "egot1gamepool" + String(repeating: "0", count: 32)
+
+    func testTheMemoAndTheClimbSeedMatchTheNode() {
+        XCTAssertEqual(GameChain.nodeLinkBody(day: 20810, level: 0, moves: [0, 1, 2]), #"{"game":"nodelink","day":20810,"level":0,"moves":"AAEC"}"#)
+        XCTAssertEqual(GameChain.memo(body: #"{"game":"nodelink","day":20810,"level":0,"moves":"AAEC"}"#), "game:5293af50afb69064cfe7d88a65a9d2a0")
+        XCTAssertEqual(GameChain.hopSeed(net: .testnet, address: "egot1ivy", blockHash: String(repeating: "0", count: 62) + "32"), 532_408_564_017_047_189)
+        XCTAssertEqual(GameChain.hopBody(day: 20810, from: 50, packed: "AAAC"), #"{"game":"hop","day":20810,"from":50,"packed":"AAAC"}"#)
+        XCTAssertEqual(GameChain.poolAddress(.testnet), pool)
+        let run = GameChain.hopRun(from: .init(height: 50, hash: String(repeating: "0", count: 62) + "32", ts: 0), net: .testnet, address: "egot1ivy")
+        XCTAssertEqual(run.seedValue, 532_408_564_017_047_189)
+        XCTAssertEqual(GameChain.height(ofRun: run.run), 50)
+        XCTAssertEqual(GameChain.seed(ofRun: run.run), 532_408_564_017_047_189)
+        XCTAssertNil(GameChain.height(ofRun: "a1b2c3"))
+    }
+
+    func testAClaimIsSignedToTheGamePoolWithItsBody() throws {
+        let key = try EgoKey(seed: [UInt8](repeating: 7, count: 32))
+        let body = GameChain.nodeLinkBody(day: 20810, level: 3, moves: [1, 2])
+        let tx = try GameChain.claim(key: key, body: body, nonce: 5, fee: 1_000, version: 2)
+        XCTAssertEqual(tx.txType, "game_claim")
+        XCTAssertEqual(tx.txVersion, 3)
+        XCTAssertEqual(tx.amount, 0)
+        XCTAssertEqual(tx.to, GameChain.poolAddress())
+        XCTAssertEqual(tx.callArgs, body)
+        XCTAssertEqual(tx.memo, GameChain.memo(body: body))
+        XCTAssertFalse(tx.dilithiumSignature.isEmpty)
+    }
+
+    var viewJSON: String {
+        """
+        {"on":true,"net":"testnet","day":20810,"pool":"\(pool)","pool_uegoc":900000000,"min_payout_uegoc":100000,
+         "seed":{"height":10,"hash":"0a","ts":1798000000},
+         "day_info":{"net":"testnet","mode":"chain","open":true,"opens_at":0,"day":20810,"ends_at":1798070400,
+           "game_wallet":"\(pool)","pot_uegoc":1000000000,"left_uegoc":1000000000,"cap_uegoc":50000000,
+           "points_per_egoc":100,"min_balance_uegoc":100000000,"players":0,"total_points":0,"unlimited":true,
+           "level_rules":"nodelink/v2","level_count":10,
+           "me":{"address":"egot1kim","rank":null,"points":0,"streak":0,"bonus_pct":0,"est_uegoc":0,"earned_uegoc":0,
+                 "cap_left_uegoc":50000000,"levels":{},"history":[]}},
+         "top_info":{"day":20810,"top":[],"yesterday":[]},
+         "hop_top_info":{"day":20810,"players_today":0,"players_ever":0,"today":[],"ever":[],"me":{"today":null,"ever":null}}}
+        """
+    }
+
+    func testTheViewDecodesAndAWinIsWorkedOutLikeTheBlockMakers() throws {
+        let v = try JSONDecoder().decode(GameChain.View.self, from: Data(viewJSON.utf8))
+        XCTAssertTrue(v.on)
+        XCTAssertEqual(v.seed?.height, 10)
+        XCTAssertEqual(v.dayInfo.levels.count, 10)
+        let level = v.dayInfo.levels[0]
+        XCTAssertEqual(level.par, 26)
+        let won = GameChain.solve(view: v, level: level, moves: Array(repeating: 0, count: level.par), balance: 500_000_000)
+        XCTAssertEqual(won.stars, 3)
+        XCTAssertEqual(won.points, 240)
+        XCTAssertEqual(won.payout?.uegoc, 2_400_000)
+        XCTAssertNil(won.coins)
+        XCTAssertEqual(won.me.earned, 2_400_000)
+        XCTAssertEqual(won.me.levels["0"]?.stars, 3)
+        let poor = GameChain.solve(view: v, level: level, moves: Array(repeating: 0, count: level.par), balance: 5_000_000)
+        XCTAssertNil(poor.payout)
+        XCTAssertEqual(poor.coins, "low_balance")
+        let climb = GameChain.hopResult(view: v, metres: 91, balance: 500_000_000)
+        XCTAssertEqual(climb.payout?.uegoc, 910_000)
+        XCTAssertEqual(climb.me.points, 91)
+    }
+}
