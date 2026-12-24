@@ -122,13 +122,13 @@ public enum GameChain {
         let owed = me.earned
         let perEgoc = UInt64(max(1, day.pointsPerEgoc ?? 100))
         let target = min(day.capUegoc, UInt64(max(0, total)) * 1_000_000 / perEgoc)
-        let left = day.noPot ? view.poolUegoc : min(day.leftUegoc ?? day.potUegoc, view.poolUegoc)
+        let left = min(day.leftUegoc ?? (day.noPot ? view.poolUegoc : day.potUegoc), view.poolUegoc)
         let due = target > owed ? min(target - owed, left) : 0
         let rich = balance.map { $0 >= day.minBalanceUegoc } ?? true
         let pays = due >= view.minPayoutUegoc && rich
         let coins: String? = pays ? nil
             : owed >= day.capUegoc ? "cap_reached"
-            : left < view.minPayoutUegoc ? (day.noPot ? "pool_empty" : "pot_empty")
+            : left < view.minPayoutUegoc ? (!day.noPot ? "pot_empty" : view.poolUegoc < view.minPayoutUegoc ? "pool_empty" : "day_limit")
             : !rich ? "low_balance"
             : nil
         let earned = owed + (pays ? due : 0)

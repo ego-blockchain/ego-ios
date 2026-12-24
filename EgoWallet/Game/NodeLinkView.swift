@@ -910,6 +910,11 @@ struct NodeLinkView: View {
         .shadow(color: .black.opacity(0.6), radius: 30)
     }
 
+    private func gamePool(_ day: NodeLink.Day) -> String {
+        guard let c = day.ceilingUegoc else { return "the game pool" }
+        return "the game pool, up to \(Egoc.format(Double(c), digits: 0)) EGOC a day for all players"
+    }
+
     private func potCard(_ day: NodeLink.Day) -> some View {
         let earned = day.me?.earned ?? 0
         let share = day.capUegoc > 0 ? Double(earned) / Double(day.capUegoc) : 0
@@ -920,9 +925,9 @@ struct NodeLinkView: View {
                     Text(Egoc.format(Double(day.paidUegoc ?? 0), digits: 0))
                         .font(.system(size: 32, weight: .black, design: .rounded))
                         .foregroundStyle(.white)
-                    Text("EGOC to all players").font(.headline.weight(.heavy)).foregroundStyle(NL.lime)
+                    Text(day.ceilingUegoc.map { "of \(Egoc.format(Double($0), digits: 0)) EGOC for all players" } ?? "EGOC to all players").font(.headline.weight(.heavy)).foregroundStyle(NL.lime)
                 }
-                Text("\(day.pointsPerEgoc ?? 100) points = 1 EGOC, sent after every win · max \(Egoc.format(Double(day.capUegoc), digits: 0)) EGOC per wallet a day · paid from the Ecosystem pool, no daily pot")
+                Text("\(day.pointsPerEgoc ?? 100) points = 1 EGOC, sent after every win · max \(Egoc.format(Double(day.capUegoc), digits: 0)) EGOC per wallet a day · paid from the game pool set aside from the Ecosystem")
                     .font(.caption)
                     .foregroundStyle(NL.dim)
             } else {
@@ -1121,7 +1126,7 @@ struct NodeLinkView: View {
                     introFigure(Egoc.format(Double(day.capUegoc), digits: 0), "EGOC most a day, both games")
                     introFigure("+50%", "after 5 days in a row")
                 }
-                Text("\(Int(perEgoc)) points = 1 EGOC · levels never run out · needs \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC in the wallet · \(day.noPot ? "paid from the Ecosystem pool, no daily pot" : "\(Egoc.format(Double(day.potUegoc), digits: 0)) EGOC pot a day, shared with Block Hop")")
+                Text("\(Int(perEgoc)) points = 1 EGOC · levels never run out · needs \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC in the wallet · \(day.noPot ? "paid from \(gamePool(day))" : "\(Egoc.format(Double(day.potUegoc), digits: 0)) EGOC pot a day, shared with Block Hop")")
                     .font(.caption)
                     .foregroundStyle(NL.dim)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1260,7 +1265,8 @@ struct NodeLinkView: View {
             switch r.coins {
             case "cap_reached": note = "You reached today's coin limit. Points still count for the top list."
             case "pot_empty": note = "Today's coins are all given out. New coins at 00:00 UTC."
-            case "pool_empty": note = "The Ecosystem pool has no coins left."
+            case "pool_empty": note = "The game pool has no coins left."
+            case "day_limit": note = "Today's limit for all players is reached. New coins at 00:00 UTC."
             case "low_balance": note = "Hold 100 EGOC in this wallet to get coins. Points still count."
             default:
                 note = nil
