@@ -12,10 +12,13 @@ struct EarningsView: View {
     @State private var chain: RewardsSummary?
     @State private var chainProblem: String?
     @State private var loaded = false
+    @State private var watch: NodeWatch.Summary?
+    @State private var alertWhenOffline = true
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if let watch, watch.known { computer(watch) }
                 if let node {
                     if let until = node.earnings.rewardSuspendedUntil, until > Int64(Date().timeIntervalSince1970) {
                         suspendedBanner(until: until)
@@ -39,6 +42,7 @@ struct EarningsView: View {
         .screenBackground()
         .navigationTitle("Earnings")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { alertWhenOffline = model.nodeAlertOn(model.address) }
         .task {
             while !Task.isCancelled {
                 await load()
@@ -49,6 +53,7 @@ struct EarningsView: View {
 
     private func load() async {
         async let lookup = model.myNodeEarnings()
+        async let status = model.nodeStatus()
         async let paid: Result<RewardsSummary, Error> = {
             do { return .success(try await model.rewards()) } catch { return .failure(error) }
         }()
@@ -71,6 +76,42 @@ struct EarningsView: View {
             chainProblem = model.message(for: error)
         }
         loaded = true
+        if let found = await status { watch = found }
+    }
+
+    private func computer(_ w: NodeWatch.Summary) -> some View {
+        let now = Int64(Date().timeIntervalSince1970)
+        return VStack(alignment: .leading, spacing: 12) {
+            SectionLabel(text: "Your computer")
+            if node != nil || w.online {
+                StatusRow(label: "Status", value: "Online", color: Brand.mint)
+            } else if let quiet = w.quietFor {
+                StatusRow(label: "Status",
+                          value: w.verdict == .offline ? "Offline, last seen \(relativeTime(now - quiet))" : "Last seen \(relativeTime(now - quiet))",
+                          color: w.verdict == .offline ? Brand.danger : Brand.warning)
+            } else {
+                StatusRow(label: "Status", value: "Not heard from", color: Brand.muted)
+            }
+            if let version = w.version { StatusRow(label: "Version", value: version, color: Brand.text) }
+            StatusRow(label: "Blocks made, last 24 hours", value: "\(w.blocks24h)", color: Brand.text)
+            StatusRow(label: "Blocks made, last 7 days", value: "\(w.blocks7d)", color: Brand.text)
+            if let height = w.lastBlockHeight, let ago = w.lastBlockAgo {
+                StatusRow(label: "Last block", value: "#\(height), \(relativeTime(now - ago))", color: Brand.muted)
+            }
+            Divider().overlay(Brand.line)
+            Toggle(isOn: Binding(get: { alertWhenOffline }, set: { on in
+                alertWhenOffline = on
+                model.setNodeAlert(model.address, on)
+                if on { model.askForAlerts() }
+            })) {
+                Text("Alert me when it goes offline").font(.subheadline).foregroundStyle(Brand.text)
+            }
+            .tint(Brand.lime)
+            Text("Your computer makes the blocks. This iPhone checks on it whenever iOS lets the app run in the background, and alerts after 30 minutes or more without a sign of it.")
+                .font(.caption2)
+                .foregroundStyle(Brand.muted)
+        }
+        .card()
     }
 
     // MARK: Desktop sections
@@ -206,7 +247,7 @@ struct EarningsView: View {
 
     private var nodeMissing: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionLabel(text: "Your computer")
+            SectionLabel(text: "Live numbers")
             Text(nodeNote == nil
                  ? "No Ego Desktop using this wallet is serving phones right now."
                  : "Your Ego Desktop didn't answer.")

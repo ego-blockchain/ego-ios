@@ -683,6 +683,13 @@ final class AppModel: ObservableObject {
     /// node.earnings forwarded, but the wallet's Ego Desktop is offline or didn't answer.
     static let desktopAbsent = -32004
 
+    func nodeStatus() async -> NodeWatch.Summary? {
+        let owner = address
+        guard !owner.isEmpty, let summary = await NodeWatch.ask(await gatewayCandidates(), address: owner) else { return nil }
+        if owner == address { _ = noteNode(owner, summary) }
+        return summary
+    }
+
     func rewards() async throws -> RewardsSummary {
         let address = self.address
         return try await perform { try await $0.rewards(of: address) }

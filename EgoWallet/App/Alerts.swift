@@ -96,6 +96,7 @@ extension AppModel {
             noteTransactions(items, owner: owner)
         }
         await checkMailbox(owner: owner)
+        await checkNode(owner: owner)
         let alerts = await pendingAlerts()
         var seen = alertsSeen
         for alert in alerts where !seen.contains(alert.id) {
@@ -103,6 +104,36 @@ extension AppModel {
             seen.insert(alert.id)
         }
         alertsSeen = seen
+    }
+
+    private static func nodeAlertKey(_ owner: String) -> String { "alerts.node.off.\(owner)" }
+    private static func nodeBookKey(_ owner: String) -> String { "alerts.node.book.\(owner)" }
+
+    func nodeAlertOn(_ owner: String) -> Bool {
+        !UserDefaults.standard.bool(forKey: Self.nodeAlertKey(owner))
+    }
+
+    func setNodeAlert(_ owner: String, _ on: Bool) {
+        UserDefaults.standard.set(!on, forKey: Self.nodeAlertKey(owner))
+    }
+
+    func noteNode(_ owner: String, _ summary: NodeWatch.Summary) -> NodeWatch.Book? {
+        let defaults = UserDefaults.standard
+        let book = defaults.data(forKey: Self.nodeBookKey(owner)).flatMap { try? JSONDecoder().decode(NodeWatch.Book.self, from: $0) } ?? NodeWatch.Book()
+        let next = NodeWatch.note(book, summary, now: Int64(Date().timeIntervalSince1970))
+        if next.book != book, let data = try? JSONEncoder().encode(next.book) {
+            defaults.set(data, forKey: Self.nodeBookKey(owner))
+        }
+        return next.alert && nodeAlertOn(owner) ? next.book : nil
+    }
+
+    private func checkNode(owner: String) async {
+        guard nodeAlertOn(owner),
+              let summary = await NodeWatch.ask(await gatewayCandidates(), address: owner),
+              let down = noteNode(owner, summary) else { return }
+        let at = Date(timeIntervalSince1970: TimeInterval(down.lastOnline)).formatted(date: .abbreviated, time: .shortened)
+        Self.post(id: "node/offline", title: "Your computer is offline",
+                  body: "Ego Desktop was last heard from on \(at). It makes no blocks and earns nothing until it is back online.")
     }
 
     static func post(id: String, title: String, body: String, target: AlertTarget? = nil) {
