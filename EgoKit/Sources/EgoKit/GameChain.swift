@@ -19,6 +19,19 @@ public enum GameChain {
         "game:" + String(Blake3.hex(memoDomain + body).prefix(32))
     }
 
+    public static func withPass(_ body: String, pass: String) -> String {
+        body.dropLast() + ",\"pass\":\"\(pass)\"}"
+    }
+
+    public static func withStart(_ view: View) -> View {
+        var v = view
+        guard let offer = v.dayInfo.start else { return v }
+        v.dayInfo.me?.start = NodeLink.Start(capUegoc: offer.capUegoc, leftUegoc: v.dayInfo.minBalanceUegoc)
+        v.dayInfo.me?.capUegoc = offer.capUegoc
+        v.dayInfo.me?.held = false
+        return v
+    }
+
     public static func nodeLinkBody(day: Int, level: Int, moves: [Int]) -> String {
         let bytes = Data(moves.map { UInt8(clamping: $0) })
         return "{\"game\":\"\(nodeLink)\",\"day\":\(day),\"level\":\(level),\"moves\":\"\(bytes.base64EncodedString())\"}"
@@ -111,7 +124,7 @@ public enum GameChain {
         public let poolUegoc: UInt64
         public let minPayoutUegoc: UInt64
         public let seed: SeedBlock?
-        public let dayInfo: NodeLink.Day
+        public var dayInfo: NodeLink.Day
         public let topInfo: NodeLink.Top
         public let hopTopInfo: NodeLink.HopTop
 
@@ -151,20 +164,30 @@ public enum GameChain {
         }
         let owed = me.earned
         let perEgoc = UInt64(max(1, day.pointsPerEgoc ?? 100))
-        let target = min(day.capUegoc, UInt64(max(0, total)) * 1_000_000 / perEgoc)
+        let target = min(day.dailyCap, UInt64(max(0, total)) * 1_000_000 / perEgoc)
         let left = min(day.leftUegoc ?? (day.noPot ? view.poolUegoc : day.potUegoc), view.poolUegoc)
-        let due = target > owed ? min(target - owed, left) : 0
+        let held = me.held ?? true
+        let more = target > owed ? target - owed : 0
+        let due = held ? min(more + (me.waitingUegoc ?? 0), left) : min(more, left, me.start?.leftUegoc ?? .max)
         let rich = balance.map { $0 >= day.minBalanceUegoc } ?? true
-        let pays = due >= view.minPayoutUegoc && rich
+        let pays = due >= view.minPayoutUegoc && (held ? rich : me.start != nil)
+        let waits = !pays && !held && me.start == nil && rich
         let coins: String? = pays ? nil
-            : owed >= day.capUegoc ? "cap_reached"
+            : waits ? "holding"
+            : owed >= day.dailyCap ? "cap_reached"
             : left < view.minPayoutUegoc ? (!day.noPot ? "pot_empty" : view.poolUegoc < view.minPayoutUegoc ? "pool_empty" : "day_limit")
             : !rich ? "low_balance"
             : nil
-        let earned = owed + (pays ? due : 0)
-        let next = NodeLink.Me(address: me.address, rank: me.rank, points: total, streak: me.streak, bonusPct: me.bonusPct,
-                               estUegoc: earned, earnedUegoc: earned, capLeftUegoc: day.capUegoc > earned ? day.capUegoc - earned : 0,
+        let earned = owed + (pays || waits ? more : 0)
+        var next = NodeLink.Me(address: me.address, rank: me.rank, points: total, streak: me.streak, bonusPct: me.bonusPct,
+                               estUegoc: earned, earnedUegoc: earned, capLeftUegoc: day.dailyCap > earned ? day.dailyCap - earned : 0,
                                levels: levels, history: me.history)
+        next.capUegoc = me.capUegoc
+        next.start = me.start
+        next.started = me.started
+        next.holdUntil = me.holdUntil
+        next.held = me.held
+        next.waitingUegoc = me.waitingUegoc
         return Outcome(improved: improved, payout: pays ? due : 0, coins: coins, me: next)
     }
 

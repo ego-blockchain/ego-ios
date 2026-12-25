@@ -43,6 +43,9 @@ extension AppModel {
             let answer = try await NodeLink.start(net: net, address: address, token: token)
             GameStart.refused[key] = answer.refusal
             return answer.me
+        } catch NodeLink.Failure.service(let why) {
+            GameStart.refused[key] = why + "."
+            return nil
         } catch {
             GameStart.retryAt[key] = Date().addingTimeInterval(60)
             return nil
@@ -54,7 +57,7 @@ extension AppModel {
         let need = "\(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC"
         if let until = day.me?.holdUntil {
             let time = Date(timeIntervalSince1970: TimeInterval(until)).formatted(.dateTime.weekday(.abbreviated).hour().minute())
-            return "Your wallet has to hold \(need) for 24 hours. Keep winning: your coins are sent \(time)."
+            return "Your wallet has to hold \(need) for 24 hours. Keep winning: your coins are sent \(day.mode == "chain" ? "with your first win after " : "")\(time)."
         }
         guard day.isNewWallet(balance: balance) else { return nil }
         if let why = GameStart.refused[day.net + address] { return "\(why) Coins need \(need) in this wallet." }
@@ -80,8 +83,9 @@ extension AppModel {
         }
         let board = NodeLink.level(net: net.rawValue, day: day, index: level)
         guard NodeLink.replay(board, moves: moves) else { throw NodeLink.Failure.service("Those moves do not connect every node") }
-        let result = GameChain.solve(view: v, level: board, moves: moves, balance: balance)
-        try await gameClaim(GameChain.nodeLinkBody(day: day, level: level, moves: moves))
+        let pass = await gamePass(net: net, day: v.dayInfo)
+        let result = GameChain.solve(view: pass == nil ? v : GameChain.withStart(v), level: board, moves: moves, balance: balance)
+        try await gameClaim(GameChain.nodeLinkBody(day: day, level: level, moves: moves), pass: pass)
         return result
     }
 
@@ -98,16 +102,41 @@ extension AppModel {
         guard let v = await gameChainView() else { throw NodeLink.Failure.offline }
         let metres = HopInputs.replay(seed: seed, runs: inputs.runs).metres
         guard metres > 0 else { throw NodeLink.Failure.service("That run climbed nothing.") }
-        let result = GameChain.hopResult(view: v, metres: metres, balance: balance)
-        try await gameClaim(GameChain.hopBody(day: v.day, from: from, packed: inputs.packed))
+        let pass = metres >= 10 ? await gamePass(net: net, day: v.dayInfo) : nil
+        let result = GameChain.hopResult(view: pass == nil ? v : GameChain.withStart(v), metres: metres, balance: balance)
+        try await gameClaim(GameChain.hopBody(day: v.day, from: from, packed: inputs.packed), pass: pass)
         return result
     }
 
-    private func gameClaim(_ body: String) async throws {
+    private func gamePass(net: EgoChain, day: NodeLink.Day) async -> String? {
+        #if APP_STORE
+        return nil
+        #else
+        let key = net.rawValue + address
+        guard !address.isEmpty, day.canStart(balance: balance), GameStart.refused[key] == nil else { return nil }
+        guard DCDevice.current.isSupported, let token = try? await DCDevice.current.generateToken() else {
+            GameStart.refused[key] = "This iPhone could not be checked."
+            return nil
+        }
+        do {
+            let answer = try await NodeLink.start(net: net, address: address, token: token)
+            GameStart.refused[key] = answer.refusal
+            return answer.refusal == nil ? answer.pass : nil
+        } catch NodeLink.Failure.service(let why) {
+            GameStart.refused[key] = why + "."
+            return nil
+        } catch {
+            return nil
+        }
+        #endif
+    }
+
+    private func gameClaim(_ plain: String, pass: String?) async throws {
+        let body = pass.map { GameChain.withPass(plain, pass: $0) } ?? plain
         guard let key else { throw WalletError.locked }
         let address = key.address
         let info = try await perform { try await $0.nonce(of: address) }
-        let tx = try GameChain.claim(key: key, body: body, nonce: info.next, fee: info.feeUegoc, version: max(3, info.txVersion))
+        let tx = try GameChain.claim(key: key, body: body, nonce: info.next, fee: pass == nil ? info.feeUegoc : 0, version: max(3, info.txVersion))
         _ = try await submit(tx)
     }
 }

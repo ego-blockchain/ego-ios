@@ -56,6 +56,27 @@ final class GameChainTests: XCTestCase {
         XCTAssertNil(GameChain.height(ofRun: "a1b2c3"))
     }
 
+    func testANewWalletOnTheChainStartsWithAPassAndHeldCoinsAreAwaited() throws {
+        XCTAssertEqual(GameChain.withPass(GameChain.hopBody(day: 1, from: 2, packed: "A"), pass: "ab"), #"{"game":"hop","day":1,"from":2,"packed":"A","pass":"ab"}"#)
+        let json = viewJSON
+            .replacingOccurrences(of: #""level_count":10,"#, with: #""level_count":10,"start":{"on":true,"cap_uegoc":30000000,"early_left":100},"#)
+            .replacingOccurrences(of: #""levels":{},"history":[]"#, with: #""levels":{},"history":[],"cap_uegoc":50000000,"start":null,"started":false,"held":false,"hold_until":null,"waiting_uegoc":0"#)
+        let v = try JSONDecoder().decode(GameChain.View.self, from: Data(json.utf8))
+        XCTAssertTrue(v.dayInfo.canStart(balance: 0))
+        let first = GameChain.hopResult(view: GameChain.withStart(v), metres: 4_000, balance: 0)
+        XCTAssertEqual(first.payout?.uegoc, 30_000_000)
+        XCTAssertEqual(first.me.capLeftUegoc, 0)
+        XCTAssertEqual(GameChain.hopResult(view: v, metres: 91, balance: 0).coins, "low_balance")
+        let waiting = GameChain.hopResult(view: v, metres: 91, balance: 500_000_000)
+        XCTAssertNil(waiting.payout)
+        XCTAssertEqual(waiting.coins, "holding")
+        XCTAssertEqual(waiting.me.earned, 910_000)
+        var held = v
+        held.dayInfo.me?.held = true
+        held.dayInfo.me?.waitingUegoc = 2_000_000
+        XCTAssertEqual(GameChain.hopResult(view: held, metres: 91, balance: 500_000_000).payout?.uegoc, 2_910_000)
+    }
+
     func testAClaimIsSignedToTheGamePoolWithItsBody() throws {
         let key = try EgoKey(seed: [UInt8](repeating: 7, count: 32))
         let body = GameChain.nodeLinkBody(day: 20810, level: 3, moves: [1, 2])

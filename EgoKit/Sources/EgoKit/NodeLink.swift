@@ -67,7 +67,8 @@ public enum NodeLink {
 
     public struct StartAnswer: Codable, Equatable, Sendable {
         public let start: String
-        public let me: Me
+        public var me: Me? = nil
+        public var pass: String? = nil
 
         public var refusal: String? {
             switch start {
@@ -93,11 +94,14 @@ public enum NodeLink {
         public var start: Start? = nil
         public var started: Bool? = nil
         public var holdUntil: Int64? = nil
+        public var held: Bool? = nil
+        public var waitingUegoc: UInt64? = nil
 
         public var earned: UInt64 { earnedUegoc ?? estUegoc }
 
         enum CodingKeys: String, CodingKey {
-            case address, rank, points, streak, levels, history, start, started
+            case address, rank, points, streak, levels, history, start, started, held
+            case waitingUegoc = "waiting_uegoc"
             case holdUntil = "hold_until"
             case capUegoc = "cap_uegoc"
             case bonusPct = "bonus_pct"
