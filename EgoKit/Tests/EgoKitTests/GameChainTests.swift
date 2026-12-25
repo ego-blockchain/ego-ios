@@ -12,6 +12,37 @@ final class GameChainTests: XCTestCase {
         XCTAssertFalse(GameChain.spareUsable("chain:9:5", lastRun: "chain:9:5", age: 1))
     }
 
+    func testAChainRunHasToStartFromALaterBlock() {
+        XCTAssertTrue(GameChain.follows("chain:9:5", lastRun: nil))
+        XCTAssertTrue(GameChain.follows("chain:9:5", lastRun: "chain:8:4"))
+        XCTAssertFalse(GameChain.follows("chain:9:5", lastRun: "chain:9:5"))
+        XCTAssertFalse(GameChain.follows("chain:8:4", lastRun: "chain:9:5"), "a gateway that is behind")
+        XCTAssertTrue(GameChain.follows("chain:9:5", lastRun: "ab12"))
+        XCTAssertFalse(GameChain.follows("ab12", lastRun: "ab12"))
+    }
+
+    @MainActor
+    func testTheNextRunWaitsForANewBlock() async throws {
+        var heights: [UInt64] = [9, 9, 10]
+        var pauses = 0
+        let run = try await GameChain.nextRun(after: "chain:9:5", pause: { pauses += 1 }) {
+            NodeLink.HopRun(run: GameChain.run(from: heights.removeFirst(), seed: 7), seed: "7", paying: true)
+        }
+        XCTAssertEqual(run?.run, "chain:10:7")
+        XCTAssertEqual(pauses, 2)
+    }
+
+    @MainActor
+    func testTheNextRunGivesUpWithoutANewBlock() async throws {
+        var asked = 0
+        let run = try await GameChain.nextRun(after: "chain:9:5", tries: 4, pause: {}) {
+            asked += 1
+            return NodeLink.HopRun(run: "chain:9:5", seed: "5", paying: true)
+        }
+        XCTAssertNil(run)
+        XCTAssertEqual(asked, 4)
+    }
+
     func testTheMemoAndTheClimbSeedMatchTheNode() {
         XCTAssertEqual(GameChain.nodeLinkBody(day: 20810, level: 0, moves: [0, 1, 2]), #"{"game":"nodelink","day":20810,"level":0,"moves":"AAEC"}"#)
         XCTAssertEqual(GameChain.memo(body: #"{"game":"nodelink","day":20810,"level":0,"moves":"AAEC"}"#), "game:5293af50afb69064cfe7d88a65a9d2a0")

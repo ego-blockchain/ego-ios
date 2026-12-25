@@ -136,7 +136,12 @@ final class HopEngine: NSObject, ObservableObject {
     /// The next run's seed, fetched while this one is played so "Try again" starts at once.
     private var spare: (run: NodeLink.HopRun, net: EgoChain, address: String, at: Date)?
     private var fetchingSpare = false
-    private var lastRun: String?
+    /// The last run played for coins, and the network and wallet it was for.
+    private var lastRun: (run: String, net: EgoChain, address: String)?
+    /// Goes up with every start, so a start that was left while it waited doesn't begin later.
+    private var attempt = 0
+    /// True while a start waits for the next block, because the last climb used the newest one.
+    @Published private(set) var waitingForBlock = false
     private var link: CADisplayLink?
     private var last: CFTimeInterval = 0
     private var pending: Double = 0
@@ -149,6 +154,9 @@ final class HopEngine: NSObject, ObservableObject {
         guard phase != .starting else { return }
         if phase == .paused { finishRun() }
         phase = .starting
+        attempt += 1
+        let mine = attempt
+        waitingForBlock = false
         coins = nil
         practiceNote = nil
         ranks = nil
@@ -163,13 +171,22 @@ final class HopEngine: NSObject, ObservableObject {
             paying = r.paying ?? true
         } else if earning && !address.isEmpty {
             do {
-                let r = try await starter(net, address)
-                if let s = r.seedValue {
+                let net = net
+                let r = try await GameChain.nextRun(after: lastRun(net: net, address: address), pause: {
+                    guard self.attempt == mine else { throw CancellationError() }
+                    self.waitingForBlock = true
+                    try await Task.sleep(for: .seconds(1))
+                }, fetch: { try await self.starter(net, address) })
+                guard attempt == mine else { return }
+                if let r, let s = r.seedValue {
                     seed = s
                     run = r
                     paying = r.paying ?? true
+                } else if r == nil {
+                    practiceNote = "the network has no new block yet. Try again in a moment."
                 }
             } catch {
+                guard attempt == mine else { return }
                 let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 practiceNote = why == "Not found" ? "the game server doesn't run Block Hop yet." : why
             }
@@ -180,8 +197,14 @@ final class HopEngine: NSObject, ObservableObject {
         steer(nil)
         phase = .playing
         start()
-        lastRun = run?.run
+        waitingForBlock = false
+        if let run { lastRun = (run.run, net, address) }
         if earning && !address.isEmpty && !(run.map { GameChain.height(ofRun: $0.run) != nil } ?? false) { fetchSpare() }
+    }
+
+    private func lastRun(net: EgoChain, address: String) -> String? {
+        guard let l = lastRun, l.net == net, l.address == address else { return nil }
+        return l.run
     }
 
     /// The seed fetched ahead, if it is for this network and wallet and still fresh: a game
@@ -189,7 +212,7 @@ final class HopEngine: NSObject, ObservableObject {
     private func takeSpare(net: EgoChain, address: String) -> NodeLink.HopRun? {
         guard let s = spare, s.net == net, s.address == address, s.run.seedValue != nil else { return nil }
         spare = nil
-        return GameChain.spareUsable(s.run.run, lastRun: lastRun, age: Date().timeIntervalSince(s.at)) ? s.run : nil
+        return GameChain.spareUsable(s.run.run, lastRun: lastRun(net: net, address: address), age: Date().timeIntervalSince(s.at)) ? s.run : nil
     }
 
     private func fetchSpare() {
@@ -222,6 +245,12 @@ final class HopEngine: NSObject, ObservableObject {
     }
 
     func pause() {
+        if phase == .starting {
+            attempt += 1
+            waitingForBlock = false
+            phase = .ready
+            return
+        }
         guard phase == .playing else { return }
         steer(nil)
         phase = .paused
@@ -436,7 +465,7 @@ struct BlockHopView: View {
                 }
                 switch engine.phase {
                 case .ready: startCard
-                case .starting: card { ProgressView().tint(NL.lime); Text("Starting…").foregroundStyle(NL.soft) }
+                case .starting: card { ProgressView().tint(NL.lime); Text(engine.waitingForBlock ? "Waiting for the next block…" : "Starting…").foregroundStyle(NL.soft) }
                 case .paused: pausedCard
                 case .over: overCard
                 case .playing: EmptyView()

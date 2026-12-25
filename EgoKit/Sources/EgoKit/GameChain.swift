@@ -52,7 +52,33 @@ public enum GameChain {
     public static func run(from height: UInt64, seed: UInt64) -> String { "chain:\(height):\(seed)" }
 
     public static func spareUsable(_ spare: String, lastRun: String?, age: TimeInterval) -> Bool {
-        spare != lastRun && age >= 0 && age < (height(ofRun: spare) != nil ? 120 : 3_600)
+        follows(spare, lastRun: lastRun) && age >= 0 && age < (height(ofRun: spare) != nil ? 120 : 3_600)
+    }
+
+    /// Whether a run can be counted after `lastRun`. The chain counts one climb per wallet from
+    /// each block, so a chain run has to start from a later block than the one before it.
+    public static func follows(_ run: String, lastRun: String?) -> Bool {
+        guard let lastRun else { return true }
+        if let from = height(ofRun: run), let last = height(ofRun: lastRun) { return from > last }
+        return run != lastRun
+    }
+
+    /// Asks for a run until it gets one that can be counted after `lastRun`, calling `pause`
+    /// between asks. Nil when no new block came in `tries` asks. An idle network makes a block
+    /// about every 10 seconds.
+    @MainActor
+    public static func nextRun(
+        after lastRun: String?,
+        tries: Int = 15,
+        pause: @MainActor () async throws -> Void,
+        fetch: @MainActor () async throws -> NodeLink.HopRun
+    ) async throws -> NodeLink.HopRun? {
+        for i in 0..<tries {
+            if i > 0 { try await pause() }
+            let run = try await fetch()
+            if follows(run.run, lastRun: lastRun) { return run }
+        }
+        return nil
     }
 
     public static func height(ofRun run: String) -> UInt64? {
