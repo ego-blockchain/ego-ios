@@ -331,7 +331,7 @@ final class HopEngine: NSObject, ObservableObject {
                 // A new wallet's coins can start with this win: loading the day checks the phone for it.
                 if r.payout != nil || r.coins == "low_balance" { onPaid() }
                 // Today's total still counts it, unless a newer answer already has.
-                if attempt == mine || r.me.earned >= (me?.earned ?? 0) { me = r.me }
+                if attempt == mine || (net == self.net && address == self.address && r.me.earned >= (me?.earned ?? 0)) { me = r.me }
                 guard attempt == mine else { return }
                 ranks = r.rank
                 var note: String?
