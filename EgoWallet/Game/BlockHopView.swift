@@ -584,6 +584,7 @@ struct BlockHopView: View {
             Text(deathTitle)
                 .font(.system(size: 26, weight: .heavy, design: .rounded))
                 .foregroundStyle(Brand.coral)
+                .multilineTextAlignment(.center)
             Text("\(engine.game.metres) m")
                 .font(.system(size: 44, weight: .heavy, design: .rounded))
                 .foregroundStyle(Brand.text)
@@ -657,8 +658,19 @@ struct BlockHopView: View {
         switch engine.game.death {
         case .spikes: "Smashed on spikes"
         case .bar: "Smashed on a bar"
-        case .fell, nil: "The red line got you"
+        case .fell, nil: fallTitle
         }
+    }
+
+    /// A fall ends the run two ways: the red line reaches the ball, or the ball drops far
+    /// below the last block it bounced on. Says which, and whether it missed a block first.
+    private var fallTitle: String {
+        let g = engine.game
+        let missed = g.y < g.landed - BlockHop.ballRadius - 60
+        if g.y < g.floor - BlockHop.ballRadius {
+            return missed ? "Missed a block and fell into the red line" : "The red line caught up with you"
+        }
+        return "Missed a block and fell"
     }
 
     private func playButton(_ title: String) -> some View {
