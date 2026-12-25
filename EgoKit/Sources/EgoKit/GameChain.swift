@@ -51,6 +51,10 @@ public enum GameChain {
 
     public static func run(from height: UInt64, seed: UInt64) -> String { "chain:\(height):\(seed)" }
 
+    public static func spareUsable(_ spare: String, lastRun: String?, age: TimeInterval) -> Bool {
+        spare != lastRun && age >= 0 && age < (height(ofRun: spare) != nil ? 120 : 3_600)
+    }
+
     public static func height(ofRun run: String) -> UInt64? {
         let parts = run.split(separator: ":")
         guard parts.count == 3, parts[0] == "chain" else { return nil }

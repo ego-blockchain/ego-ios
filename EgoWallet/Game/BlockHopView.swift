@@ -136,6 +136,7 @@ final class HopEngine: NSObject, ObservableObject {
     /// The next run's seed, fetched while this one is played so "Try again" starts at once.
     private var spare: (run: NodeLink.HopRun, net: EgoChain, address: String, at: Date)?
     private var fetchingSpare = false
+    private var lastRun: String?
     private var link: CADisplayLink?
     private var last: CFTimeInterval = 0
     private var pending: Double = 0
@@ -179,7 +180,8 @@ final class HopEngine: NSObject, ObservableObject {
         steer(nil)
         phase = .playing
         start()
-        if earning && !address.isEmpty { fetchSpare() }
+        lastRun = run?.run
+        if earning && !address.isEmpty && !(run.map { GameChain.height(ofRun: $0.run) != nil } ?? false) { fetchSpare() }
     }
 
     /// The seed fetched ahead, if it is for this network and wallet and still fresh: a game
@@ -187,9 +189,7 @@ final class HopEngine: NSObject, ObservableObject {
     private func takeSpare(net: EgoChain, address: String) -> NodeLink.HopRun? {
         guard let s = spare, s.net == net, s.address == address, s.run.seedValue != nil else { return nil }
         spare = nil
-        let onChain = GameChain.height(ofRun: s.run.run) != nil
-        let age = Date().timeIntervalSince(s.at)
-        return age < (onChain ? 120 : 3_600) ? s.run : nil
+        return GameChain.spareUsable(s.run.run, lastRun: lastRun, age: Date().timeIntervalSince(s.at)) ? s.run : nil
     }
 
     private func fetchSpare() {
@@ -293,6 +293,7 @@ final class HopEngine: NSObject, ObservableObject {
         let runs = inputs
         let (net, address, finisher) = (net, address, finisher)
         coins = .sending
+        if GameChain.height(ofRun: run.run) != nil { fetchSpare() }
         Task {
             do {
                 let r = try await finisher(net, address, run.run, runs)

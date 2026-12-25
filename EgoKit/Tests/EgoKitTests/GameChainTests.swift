@@ -4,6 +4,14 @@ import XCTest
 final class GameChainTests: XCTestCase {
     let pool = "egot1gamepool" + String(repeating: "0", count: 32)
 
+    func testASpareRunIsUsedOnlyWhileFreshAndNeverTwice() {
+        XCTAssertTrue(GameChain.spareUsable("ab12", lastRun: "cd34", age: 3_599))
+        XCTAssertFalse(GameChain.spareUsable("ab12", lastRun: "cd34", age: 3_600))
+        XCTAssertTrue(GameChain.spareUsable("chain:9:5", lastRun: "chain:8:4", age: 119))
+        XCTAssertFalse(GameChain.spareUsable("chain:9:5", lastRun: "chain:8:4", age: 120))
+        XCTAssertFalse(GameChain.spareUsable("chain:9:5", lastRun: "chain:9:5", age: 1))
+    }
+
     func testTheMemoAndTheClimbSeedMatchTheNode() {
         XCTAssertEqual(GameChain.nodeLinkBody(day: 20810, level: 0, moves: [0, 1, 2]), #"{"game":"nodelink","day":20810,"level":0,"moves":"AAEC"}"#)
         XCTAssertEqual(GameChain.memo(body: #"{"game":"nodelink","day":20810,"level":0,"moves":"AAEC"}"#), "game:5293af50afb69064cfe7d88a65a9d2a0")
