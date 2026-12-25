@@ -133,6 +133,9 @@ final class HopEngine: NSObject, ObservableObject {
     var onPaid: () -> Void = {}
     var starter: (EgoChain, String) async throws -> NodeLink.HopRun = { try await NodeLink.hopStart(net: $0, address: $1) }
     var finisher: (EgoChain, String, String, HopInputs) async throws -> NodeLink.HopResult = { try await NodeLink.hopFinish(net: $0, address: $1, run: $2, inputs: $3) }
+    /// The next run's seed, fetched while this one is played so "Try again" starts at once.
+    private var spare: (run: NodeLink.HopRun, net: EgoChain, address: String, at: Date)?
+    private var fetchingSpare = false
     private var link: CADisplayLink?
     private var last: CFTimeInterval = 0
     private var pending: Double = 0
@@ -153,7 +156,11 @@ final class HopEngine: NSObject, ObservableObject {
         net = EgoNetwork.current
         self.address = address
         var seed = UInt64.random(in: 1...UInt64.max)
-        if earning && !address.isEmpty {
+        if earning && !address.isEmpty, let r = takeSpare(net: net, address: address) {
+            seed = r.seedValue ?? seed
+            run = r
+            paying = r.paying ?? true
+        } else if earning && !address.isEmpty {
             do {
                 let r = try await starter(net, address)
                 if let s = r.seedValue {
@@ -172,6 +179,29 @@ final class HopEngine: NSObject, ObservableObject {
         steer(nil)
         phase = .playing
         start()
+        if earning && !address.isEmpty { fetchSpare() }
+    }
+
+    /// The seed fetched ahead, if it is for this network and wallet and still fresh: a game
+    /// server run lasts two hours, and a climb on the chain starts from a recent block.
+    private func takeSpare(net: EgoChain, address: String) -> NodeLink.HopRun? {
+        guard let s = spare, s.net == net, s.address == address, s.run.seedValue != nil else { return nil }
+        spare = nil
+        let onChain = GameChain.height(ofRun: s.run.run) != nil
+        let age = Date().timeIntervalSince(s.at)
+        return age < (onChain ? 120 : 3_600) ? s.run : nil
+    }
+
+    private func fetchSpare() {
+        guard !fetchingSpare else { return }
+        fetchingSpare = true
+        let net = net
+        let address = address
+        Task {
+            defer { fetchingSpare = false }
+            guard let r = try? await starter(net, address) else { return }
+            spare = (r, net, address, Date())
+        }
     }
 
     func steer(_ finger: Double?) {
