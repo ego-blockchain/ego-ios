@@ -77,6 +77,48 @@ final class GameChainTests: XCTestCase {
         XCTAssertEqual(GameChain.hopResult(view: held, metres: 91, balance: 500_000_000).payout?.uegoc, 2_910_000)
     }
 
+    private func win(_ level: Int, at: Int64, points: Int = 240, sentAt: Int64 = 0, day: Int = 20_810) -> GameWins.Win {
+        GameWins.Win(net: "testnet", address: "egot1kim", day: day, level: level, moves: [0, 1, 2], points: points, stars: 3, at: at, sentAt: sentAt)
+    }
+
+    func testSavedWinsGoOutTogether() {
+        let noon: Int64 = 20_810 * 86_400 + 43_200
+        XCTAssertEqual(GameWins.body([win(0, at: 1), win(1, at: 2)]),
+                       #"{"game":"batch","day":20810,"wins":[{"level":0,"moves":"AAEC"},{"level":1,"moves":"AAEC"}]}"#)
+        XCTAssertFalse(GameWins.due([], clockRunning: true, now: noon))
+        XCTAssertFalse(GameWins.due([win(0, at: noon)], clockRunning: true, now: noon + 5))
+        XCTAssertTrue(GameWins.due([win(0, at: noon)], clockRunning: false, now: noon))
+        XCTAssertTrue(GameWins.due([win(0, at: noon)], clockRunning: true, now: noon + 60))
+        XCTAssertTrue(GameWins.due((0..<20).map { win($0, at: noon) }, clockRunning: true, now: noon + 1))
+        XCTAssertTrue(GameWins.due([win(0, at: noon + 43_000)], clockRunning: true, now: noon + 43_000), "close to midnight")
+        XCTAssertFalse(GameWins.due([win(0, at: noon, sentAt: noon)], clockRunning: true, now: noon + 100))
+        XCTAssertTrue(GameWins.due([win(0, at: noon, sentAt: noon)], clockRunning: true, now: noon + 600))
+        XCTAssertEqual(GameWins.nextClaim((0..<25).map { win($0, at: noon) }, now: noon).count, 20)
+        let both = [win(0, at: noon, day: 20_809), win(1, at: noon)]
+        XCTAssertEqual(GameWins.nextClaim(both, now: noon).map(\.day), [20_809], "one day in a claim")
+        XCTAssertEqual(GameWins.mark(both, sent: [both[1]], at: 7).map(\.sentAt), [0, 7])
+        XCTAssertEqual(GameWins.add(win(0, at: 1, points: 200), to: [win(0, at: 1)]).map(\.points), [240])
+        XCTAssertEqual(GameWins.add(win(0, at: 1, points: 300), to: [win(0, at: 1)]).map(\.points), [300])
+    }
+
+    func testSavedWinsCountOnScreenUntilTheChainHasThem() throws {
+        let noon: Int64 = 20_810 * 86_400 + 43_200
+        let v = try JSONDecoder().decode(GameChain.View.self, from: Data(viewJSON.utf8))
+        let wins = [win(0, at: noon), win(1, at: noon, points: 100)]
+        let shown = GameWins.layOver(v, wins: wins, balance: 500_000_000)
+        XCTAssertEqual(shown.dayInfo.me?.points, 340)
+        XCTAssertEqual(shown.dayInfo.me?.earned, 3_400_000)
+        XCTAssertEqual(GameWins.prune(wins, view: v, now: noon), wins)
+        XCTAssertEqual(GameWins.prune(wins, view: shown, now: noon), [])
+        XCTAssertEqual(GameWins.prune([win(0, at: noon, day: 20_809)], view: v, now: 20_810 * 86_400 + 60).count, 1)
+        XCTAssertEqual(GameWins.prune([win(0, at: noon, day: 20_809)], view: v, now: noon), [])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        GameWinStore(url: url).change { _ in wins }
+        XCTAssertEqual(GameWinStore(url: url).of(net: "testnet", address: "egot1kim"), wins)
+        XCTAssertEqual(GameWinStore(url: url).of(net: "mainnet", address: "egot1kim"), [])
+    }
+
     func testAClaimIsSignedToTheGamePoolWithItsBody() throws {
         let key = try EgoKey(seed: [UInt8](repeating: 7, count: 32))
         let body = GameChain.nodeLinkBody(day: 20810, level: 3, moves: [1, 2])

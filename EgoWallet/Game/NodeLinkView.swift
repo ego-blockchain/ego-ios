@@ -368,6 +368,7 @@ private struct GameResult: Equatable {
     var error: String?
     var coins: UInt64?
     var coinNote: String?
+    var saved = false
 }
 
 private struct Progress: Codable {
@@ -376,6 +377,7 @@ private struct Progress: Codable {
 }
 
 struct NodeLinkView: View {
+    @Environment(\.scenePhase) private var scenePhase
     /// Shown as a main tab: draws its own title, with the trophy button beside it.
     var inTab = false
     /// Whether the tab bar is showing over the game, when it's a tab.
@@ -526,6 +528,8 @@ struct NodeLinkView: View {
             if intro { introOverlay }
         }
         .task { await load() }
+        .onDisappear { model.sendGameWinsBeforeLeaving() }
+        .onChange(of: scenePhase) { _, now in if now != .active { model.sendGameWinsBeforeLeaving() } }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { t in
             now = t
             if let day, Int64(t.timeIntervalSince1970) >= day.endsAt + 2, !reloadingDay {
@@ -865,7 +869,7 @@ struct NodeLinkView: View {
                 if let coins = r.coins, coins > 0 {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.down.circle.fill")
-                        Text("+\(Egoc.format(Double(coins), digits: 2)) EGOC to your wallet")
+                        Text("+\(Egoc.format(Double(coins), digits: 2)) EGOC \(r.saved ? "won" : "to your wallet")")
                     }
                     .font(.system(.subheadline, design: .rounded).weight(.heavy))
                     .foregroundStyle(Color(red: 0.04, green: 0.07, blue: 0.02))
@@ -875,6 +879,10 @@ struct NodeLinkView: View {
                     .clipShape(Capsule())
                     .shadow(color: NL.lime.opacity(0.5), radius: 10)
                     .modifier(PopIn(delay: 0.7))
+                }
+                if r.saved, (r.coins ?? 0) > 0 {
+                    Text("Sent together with your next wins, or a minute after your last one.")
+                        .font(.caption).foregroundStyle(NL.soft).multilineTextAlignment(.center)
                 }
                 if let note = r.coinNote {
                     Text(note).font(.caption).foregroundStyle(Brand.warning).multilineTextAlignment(.center)
@@ -929,7 +937,7 @@ struct NodeLinkView: View {
                         .foregroundStyle(.white)
                     Text(day.ceilingUegoc.map { "of \(Egoc.format(Double($0), digits: 0)) EGOC for all players" } ?? "EGOC to all players").font(.headline.weight(.heavy)).foregroundStyle(NL.lime)
                 }
-                Text("\(day.pointsPerEgoc ?? 100) points = 1 EGOC, sent after every win · max \(Egoc.format(Double(day.dailyCap), digits: 0)) EGOC per wallet a day · paid from the game pool set aside from the Ecosystem")
+                Text("\(day.pointsPerEgoc ?? 100) points = 1 EGOC, \(day.mode == "chain" ? "sent a few wins at a time" : "sent after every win") · max \(Egoc.format(Double(day.dailyCap), digits: 0)) EGOC per wallet a day · paid from the game pool set aside from the Ecosystem")
                     .font(.caption)
                     .foregroundStyle(NL.dim)
             } else {
@@ -1288,7 +1296,7 @@ struct NodeLinkView: View {
             }
             withAnimation(.easeOut(duration: 0.3)) {
                 sending = false
-                result = GameResult(level: level.id, stars: r.stars, points: r.points, improved: r.improved, practice: false, me: r.me, coins: coins, coinNote: note)
+                result = GameResult(level: level.id, stars: r.stars, points: r.points, improved: r.improved, practice: false, me: r.me, coins: coins, coinNote: note, saved: r.payout?.status == "saved")
             }
             if coins != nil { Haptics.success() }
             await refreshDay()
@@ -1315,6 +1323,7 @@ struct NodeLinkView: View {
 
     private func load() async {
         await flushPending()
+        await model.sendGameWins()
         do {
             let d = try await model.gameDay(net: net)
             let newDay = d.day != day?.day

@@ -188,15 +188,17 @@ public enum GameChain {
         next.holdUntil = me.holdUntil
         next.held = me.held
         next.waitingUegoc = me.waitingUegoc
+        if pays && held { next.waitingUegoc = 0 }
+        if pays && !held, let start = me.start { next.start = NodeLink.Start(capUegoc: start.capUegoc, leftUegoc: start.leftUegoc - due) }
         return Outcome(improved: improved, payout: pays ? due : 0, coins: coins, me: next)
     }
 
-    public static func solve(view: View, level: NodeLink.Level, moves: [Int], balance: UInt64?) -> NodeLink.Solve {
+    public static func solve(view: View, level: NodeLink.Level, moves: [Int], balance: UInt64?, status: String = "sent") -> NodeLink.Solve {
         let stars = NodeLink.stars(taps: moves.count, par: level.par)
         let points = NodeLink.points(level, stars: stars, bonusPct: view.dayInfo.me?.bonusPct ?? 0)
         let o = project(view: view, level: level.id, points: points, stars: stars, taps: moves.count, balance: balance)
         return NodeLink.Solve(solved: true, taps: moves.count, stars: stars, points: points, improved: o.improved, me: o.me,
-                              payout: o.payout > 0 ? NodeLink.Granted(uegoc: o.payout, status: "sent") : nil, coins: o.coins)
+                              payout: o.payout > 0 ? NodeLink.Granted(uegoc: o.payout, status: status) : nil, coins: o.coins)
     }
 
     public static func hopResult(view: View, metres: Int, balance: UInt64?) -> NodeLink.HopResult {

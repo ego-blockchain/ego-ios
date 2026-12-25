@@ -1,6 +1,7 @@
 import DeviceCheck
 import EgoKit
 import Foundation
+import UIKit
 
 @MainActor
 enum GameStart {
@@ -9,13 +10,51 @@ enum GameStart {
     static var retryAt: [String: Date] = [:]
     /// What a wallet has to hold for coins, by network, from the game server's last answer.
     static var minBalance: [String: UInt64] = [:]
+    static var sendingWins = false
+    static var passes: [String: String] = [:]
 }
 
 extension AppModel {
     func gameChainView() async -> GameChain.View? {
         let address = self.address
+        let net = EgoNetwork.current.rawValue
         guard !address.isEmpty, let v = try? await perform({ try await $0.gameView(of: address) }), v.on else { return nil }
-        return v
+        let now = Int64(Date().timeIntervalSince1970)
+        gameWins.change { all in
+            let mine = all.filter { $0.net == net && $0.address == address }
+            return all.filter { !($0.net == net && $0.address == address) } + GameWins.prune(mine, view: v, now: now)
+        }
+        return GameWins.layOver(v, wins: gameWins.of(net: net, address: address), balance: balance)
+    }
+
+    /// Sends the saved Node Link wins together: when enough are saved, a minute after the last one,
+    /// or at once with `all`.
+    @discardableResult
+    func sendGameWins(all: Bool = false) async -> Bool {
+        let net = EgoNetwork.current
+        guard let key, !GameStart.sendingWins else { return false }
+        let address = key.address
+        guard !gameWins.of(net: net.rawValue, address: address).isEmpty else { return false }
+        GameStart.sendingWins = true
+        defer { GameStart.sendingWins = false }
+        guard let v = await gameChainView(), EgoNetwork.current == net, self.address == address else { return false }
+        let now = Int64(Date().timeIntervalSince1970)
+        let mine = gameWins.of(net: net.rawValue, address: address)
+        let me = v.dayInfo.me
+        let running = me?.held == true || me?.holdUntil != nil || (balance ?? 0) < v.dayInfo.minBalanceUegoc
+        let starting = mine.contains { $0.starts && $0.sentAt == 0 }
+        guard all || starting || GameWins.due(mine, clockRunning: running, now: now) else { return false }
+        let claim = GameWins.nextClaim(mine, now: now)
+        guard !claim.isEmpty else { return false }
+        let pass = claim.contains(where: \.starts) ? GameStart.passes[net.rawValue + address] : nil
+        gameWins.change { GameWins.mark($0, sent: claim, at: now) }
+        do {
+            try await gameClaim(GameWins.body(claim), pass: pass, key: key)
+            return true
+        } catch {
+            gameWins.change { GameWins.mark($0, sent: claim, at: 0) }
+            return false
+        }
     }
 
     func gameDay(net: EgoChain) async throws -> NodeLink.Day {
@@ -56,6 +95,18 @@ extension AppModel {
         #endif
     }
 
+    /// Saved wins go out before the wallet locks, so they aren't left on the phone.
+    func sendGameWinsBeforeLeaving() {
+        guard !gameWins.isEmpty else { return }
+        let app = UIApplication.shared
+        var id = UIBackgroundTaskIdentifier.invalid
+        id = app.beginBackgroundTask { app.endBackgroundTask(id); id = .invalid }
+        Task {
+            await sendGameWins(all: true)
+            if id != .invalid { app.endBackgroundTask(id) }
+        }
+    }
+
     func gameWalletNote(_ day: NodeLink.Day) -> String? {
         let need = "\(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC"
         if let until = day.me?.holdUntil {
@@ -81,16 +132,30 @@ extension AppModel {
     }
 
     func gameSolve(net: EgoChain, day: Int, level: Int, moves: [Int]) async throws -> NodeLink.Solve {
-        guard let v = await gameChainView() else {
+        guard var v = await gameChainView() else {
+            if net == .mainnet, !address.isEmpty { throw NodeLink.Failure.offline }
             return try await NodeLink.solve(net: net, address: address, day: day, level: level, moves: moves)
                 .checked(balance: balance, minBalance: GameStart.minBalance[net.rawValue] ?? 0)
         }
         let board = NodeLink.level(net: net.rawValue, day: day, index: level)
         guard NodeLink.replay(board, moves: moves) else { throw NodeLink.Failure.service("Those moves do not connect every node") }
         let pass = await gamePass(net: net, day: v.dayInfo)
-        let result = GameChain.solve(view: pass == nil ? v : GameChain.withStart(v), level: board, moves: moves, balance: balance)
-        try await gameClaim(GameChain.nodeLinkBody(day: day, level: level, moves: moves), pass: pass)
-        return result
+        if let pass {
+            GameStart.passes[net.rawValue + address] = pass
+            v = GameChain.withStart(v)
+        }
+        let saved = GameChain.solve(view: v, level: board, moves: moves, balance: balance, status: "saved")
+        let win = GameWins.Win(net: net.rawValue, address: address, day: day, level: level, moves: moves, points: saved.points,
+                               stars: saved.stars, at: Int64(Date().timeIntervalSince1970), starts: pass != nil)
+        gameWins.change { GameWins.add(win, to: $0) }
+        if await sendGameWins() {
+            return GameChain.solve(view: v, level: board, moves: moves, balance: balance)
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(GameWins.idleSeconds + 1))
+            if await sendGameWins() { await refresh() }
+        }
+        return saved
     }
 
     func gameHopStart(net: EgoChain) async throws -> NodeLink.HopRun {
@@ -118,7 +183,8 @@ extension AppModel {
         return nil
         #else
         let key = net.rawValue + address
-        guard !address.isEmpty, day.canStart(balance: balance), GameStart.refused[key] == nil else { return nil }
+        let started = gameWins.of(net: net.rawValue, address: address).contains { $0.starts && $0.sentAt > 0 }
+        guard !address.isEmpty, !started, day.canStart(balance: balance), GameStart.refused[key] == nil else { return nil }
         guard DCDevice.current.isSupported, let token = try? await DCDevice.current.generateToken() else {
             GameStart.refused[key] = "This iPhone could not be checked."
             return nil
@@ -136,9 +202,9 @@ extension AppModel {
         #endif
     }
 
-    private func gameClaim(_ plain: String, pass: String?) async throws {
+    private func gameClaim(_ plain: String, pass: String?, key given: EgoKey? = nil) async throws {
         let body = pass.map { GameChain.withPass(plain, pass: $0) } ?? plain
-        guard let key else { throw WalletError.locked }
+        guard let key = given ?? key else { throw WalletError.locked }
         let address = key.address
         let info = try await perform { try await $0.nonce(of: address) }
         let tx = try GameChain.claim(key: key, body: body, nonce: info.next, fee: pass == nil ? info.feeUegoc : 0, version: max(3, info.txVersion))
