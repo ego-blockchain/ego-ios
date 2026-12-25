@@ -328,7 +328,8 @@ final class HopEngine: NSObject, ObservableObject {
         Task {
             do {
                 let r = try await finisher(net, address, run.run, runs)
-                if r.payout != nil { onPaid() }
+                // A new wallet's coins can start with this win: loading the day checks the phone for it.
+                if r.payout != nil || r.coins == "low_balance" { onPaid() }
                 // Today's total still counts it, unless a newer answer already has.
                 if attempt == mine || r.me.earned >= (me?.earned ?? 0) { me = r.me }
                 guard attempt == mine else { return }

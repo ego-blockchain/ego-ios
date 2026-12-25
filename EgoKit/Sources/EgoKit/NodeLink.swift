@@ -475,3 +475,42 @@ public final class NodeLinkPending {
         try? JSONEncoder().encode(items).write(to: url, options: .atomic)
     }
 }
+
+// The game server queues a win's coins before it looks at the wallet's balance, and drops them
+// when the wallet holds too little. So its answer can name coins that are never sent.
+extension NodeLink.Me {
+    func withoutCoins(_ uegoc: UInt64) -> NodeLink.Me {
+        let now = earned > uegoc ? earned - uegoc : 0
+        var me = NodeLink.Me(address: address, rank: rank, points: points, streak: streak, bonusPct: bonusPct, estUegoc: now,
+                             earnedUegoc: now, capLeftUegoc: capLeftUegoc.map { $0 + uegoc }, levels: levels, history: history)
+        me.capUegoc = capUegoc
+        me.start = start
+        me.started = started
+        me.holdUntil = holdUntil
+        me.held = held
+        me.waitingUegoc = waitingUegoc
+        return me
+    }
+
+    /// Whether the server will drop a win's coins: too little in the wallet, and no new-wallet start.
+    func getsNoCoins(balance: UInt64?, minBalance: UInt64) -> Bool {
+        guard start == nil, let balance else { return false }
+        return balance < minBalance
+    }
+}
+
+extension NodeLink.Solve {
+    public func checked(balance: UInt64?, minBalance: UInt64) -> NodeLink.Solve {
+        guard let payout, me.getsNoCoins(balance: balance, minBalance: minBalance) else { return self }
+        return NodeLink.Solve(solved: solved, taps: taps, stars: stars, points: points, improved: improved,
+                              me: me.withoutCoins(payout.uegoc), payout: nil, coins: "low_balance")
+    }
+}
+
+extension NodeLink.HopResult {
+    public func checked(balance: UInt64?, minBalance: UInt64) -> NodeLink.HopResult {
+        guard let payout, me.getsNoCoins(balance: balance, minBalance: minBalance) else { return self }
+        return NodeLink.HopResult(metres: metres, points: points, paying: paying, payout: nil, coins: "low_balance",
+                                  rank: rank, me: me.withoutCoins(payout.uegoc))
+    }
+}

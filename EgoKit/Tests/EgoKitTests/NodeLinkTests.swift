@@ -153,4 +153,26 @@ final class NodeLinkTests: XCTestCase {
         XCTAssertTrue(unknown.levels.isEmpty)
         XCTAssertTrue(unknown.needsBoards)
     }
+
+    /// The answer the testnet server gave an empty wallet: it names coins, then drops them.
+    func testCoinsTheServerWillDropAreNotShown() throws {
+        func hop(_ start: String) throws -> NodeLink.HopResult {
+            let json = #"{"metres":50,"points":50,"paying":true,"payout":{"uegoc":2900000,"status":"queued"},"me":{"address":"egot1a","rank":2,"points":290,"streak":0,"bonus_pct":0,"est_uegoc":2900000,"earned_uegoc":2900000,"cap_uegoc":50000000,"cap_left_uegoc":47100000,"start":\#(start),"levels":{},"history":[]}}"#
+            return try JSONDecoder().decode(NodeLink.HopResult.self, from: Data(json.utf8))
+        }
+        let r = try hop("null")
+        let poor = r.checked(balance: 99_999_999, minBalance: 100_000_000)
+        XCTAssertNil(poor.payout)
+        XCTAssertEqual(poor.coins, "low_balance")
+        XCTAssertEqual(poor.me.earned, 0)
+        XCTAssertEqual(poor.me.capLeftUegoc, 50_000_000)
+        XCTAssertEqual(poor.metres, 50)
+        XCTAssertEqual(r.checked(balance: 100_000_000, minBalance: 100_000_000), r)
+        XCTAssertEqual(r.checked(balance: nil, minBalance: 100_000_000), r)
+        let started = try hop(#"{"cap_uegoc":30000000,"left_uegoc":70000000}"#)
+        XCTAssertEqual(started.checked(balance: 0, minBalance: 100_000_000), started)
+        let solve = NodeLink.Solve(solved: true, taps: 24, stars: 3, points: 240, improved: true, me: r.me, payout: r.payout, coins: nil)
+        XCTAssertNil(solve.checked(balance: 0, minBalance: 100_000_000).payout)
+        XCTAssertEqual(solve.checked(balance: 0, minBalance: 100_000_000).coins, "low_balance")
+    }
 }

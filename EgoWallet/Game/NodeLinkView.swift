@@ -1293,7 +1293,7 @@ struct NodeLinkView: View {
             if coins != nil { Haptics.success() }
             await refreshDay()
             await loadTop()
-            if coins != nil {
+            if coins != nil || r.coins == "low_balance" {
                 Task {
                     for wait in [6, 15, 30] {
                         try? await Task.sleep(for: .seconds(wait))

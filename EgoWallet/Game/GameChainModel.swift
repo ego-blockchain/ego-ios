@@ -7,6 +7,8 @@ enum GameStart {
     static var refused: [String: String] = [:]
     static var running: Set<String> = []
     static var retryAt: [String: Date] = [:]
+    /// What a wallet has to hold for coins, by network, from the game server's last answer.
+    static var minBalance: [String: UInt64] = [:]
 }
 
 extension AppModel {
@@ -19,6 +21,7 @@ extension AppModel {
     func gameDay(net: EgoChain) async throws -> NodeLink.Day {
         if let v = await gameChainView() { return v.dayInfo }
         var day = try await NodeLink.day(net: net, address: address)
+        GameStart.minBalance[net.rawValue] = day.minBalanceUegoc
         if let me = await gameStart(net: net, day: day) { day.me = me }
         return day
     }
@@ -80,6 +83,7 @@ extension AppModel {
     func gameSolve(net: EgoChain, day: Int, level: Int, moves: [Int]) async throws -> NodeLink.Solve {
         guard let v = await gameChainView() else {
             return try await NodeLink.solve(net: net, address: address, day: day, level: level, moves: moves)
+                .checked(balance: balance, minBalance: GameStart.minBalance[net.rawValue] ?? 0)
         }
         let board = NodeLink.level(net: net.rawValue, day: day, index: level)
         guard NodeLink.replay(board, moves: moves) else { throw NodeLink.Failure.service("Those moves do not connect every node") }
@@ -98,6 +102,7 @@ extension AppModel {
     func gameHopFinish(net: EgoChain, run: String, inputs: HopInputs) async throws -> NodeLink.HopResult {
         guard let from = GameChain.height(ofRun: run), let seed = GameChain.seed(ofRun: run) else {
             return try await NodeLink.hopFinish(net: net, address: address, run: run, inputs: inputs)
+                .checked(balance: balance, minBalance: GameStart.minBalance[net.rawValue] ?? 0)
         }
         guard let v = await gameChainView() else { throw NodeLink.Failure.offline }
         let metres = HopInputs.replay(seed: seed, runs: inputs.runs).metres
