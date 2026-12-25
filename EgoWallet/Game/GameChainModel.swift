@@ -1,5 +1,13 @@
+import DeviceCheck
 import EgoKit
 import Foundation
+
+@MainActor
+enum GameStart {
+    static var refused: [String: String] = [:]
+    static var running: Set<String> = []
+    static var retryAt: [String: Date] = [:]
+}
 
 extension AppModel {
     func gameChainView() async -> GameChain.View? {
@@ -10,7 +18,46 @@ extension AppModel {
 
     func gameDay(net: EgoChain) async throws -> NodeLink.Day {
         if let v = await gameChainView() { return v.dayInfo }
-        return try await NodeLink.day(net: net, address: address)
+        var day = try await NodeLink.day(net: net, address: address)
+        if let me = await gameStart(net: net, day: day) { day.me = me }
+        return day
+    }
+
+    private func gameStart(net: EgoChain, day: NodeLink.Day) async -> NodeLink.Me? {
+        #if APP_STORE
+        return nil
+        #else
+        let address = self.address
+        let key = net.rawValue + address
+        guard !address.isEmpty, day.me?.address == address, (day.me?.points ?? 0) > 0, day.canStart(balance: balance),
+              GameStart.refused[key] == nil, !GameStart.running.contains(key),
+              (GameStart.retryAt[key] ?? .distantPast) < Date() else { return nil }
+        guard DCDevice.current.isSupported else {
+            GameStart.refused[key] = "This iPhone could not be checked."
+            return nil
+        }
+        GameStart.running.insert(key)
+        defer { GameStart.running.remove(key) }
+        do {
+            let token = try await DCDevice.current.generateToken()
+            let answer = try await NodeLink.start(net: net, address: address, token: token)
+            GameStart.refused[key] = answer.refusal
+            return answer.me
+        } catch {
+            GameStart.retryAt[key] = Date().addingTimeInterval(60)
+            return nil
+        }
+        #endif
+    }
+
+    func gameWalletNote(_ day: NodeLink.Day) -> String? {
+        guard day.isNewWallet(balance: balance) else { return nil }
+        let need = "\(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC"
+        if let why = GameStart.refused[day.net + address] { return "\(why) Coins need \(need) in this wallet." }
+        if let offer = day.start, offer.on {
+            return "New wallet: win up to \(Egoc.format(Double(offer.capUegoc), digits: 0)) EGOC a day, no coins needed."
+        }
+        return "Coins need \(need) in your wallet. They are paid on your next win once you have it."
     }
 
     func gameTop(net: EgoChain) async throws -> NodeLink.Top {

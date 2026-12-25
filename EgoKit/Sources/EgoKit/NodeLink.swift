@@ -43,6 +43,41 @@ public enum NodeLink {
         public let status: String
     }
 
+    public struct Start: Codable, Equatable, Sendable {
+        public let capUegoc: UInt64
+        public let leftUegoc: UInt64
+
+        enum CodingKeys: String, CodingKey {
+            case capUegoc = "cap_uegoc"
+            case leftUegoc = "left_uegoc"
+        }
+    }
+
+    public struct StartOffer: Codable, Equatable, Sendable {
+        public let on: Bool
+        public let capUegoc: UInt64
+        public let earlyLeft: Int
+
+        enum CodingKeys: String, CodingKey {
+            case on
+            case capUegoc = "cap_uegoc"
+            case earlyLeft = "early_left"
+        }
+    }
+
+    public struct StartAnswer: Codable, Equatable, Sendable {
+        public let start: String
+        public let me: Me
+
+        public var refusal: String? {
+            switch start {
+            case "ok": nil
+            case "device_used": "This iPhone already started 3 wallets."
+            default: "This iPhone could not be checked."
+            }
+        }
+    }
+
     public struct Me: Codable, Equatable, Sendable {
         public let address: String
         public let rank: Int?
@@ -54,11 +89,15 @@ public enum NodeLink {
         public let capLeftUegoc: UInt64?
         public let levels: [String: Score]
         public let history: [Payout]
+        public var capUegoc: UInt64? = nil
+        public var start: Start? = nil
+        public var started: Bool? = nil
 
         public var earned: UInt64 { earnedUegoc ?? estUegoc }
 
         enum CodingKeys: String, CodingKey {
-            case address, rank, points, streak, levels, history
+            case address, rank, points, streak, levels, history, start, started
+            case capUegoc = "cap_uegoc"
             case bonusPct = "bonus_pct"
             case estUegoc = "est_uegoc"
             case earnedUegoc = "earned_uegoc"
@@ -85,12 +124,25 @@ public enum NodeLink {
         public let levelCount: Int?
         public let paidUegoc: UInt64?
         public let ceilingUegoc: UInt64?
+        public let start: StartOffer?
+
+        public var dailyCap: UInt64 { me?.capUegoc ?? capUegoc }
+
+        public func isNewWallet(balance: UInt64?) -> Bool {
+            guard me?.started != true else { return false }
+            if let balance { return balance < minBalanceUegoc }
+            return me?.history.first?.status == "low_balance"
+        }
+
+        public func canStart(balance: UInt64?) -> Bool {
+            open && start?.on == true && me != nil && isNewWallet(balance: balance)
+        }
 
         public var instant: Bool { mode == "instant" }
         public var noPot: Bool { potUegoc == 0 }
 
         enum CodingKeys: String, CodingKey {
-            case net, open, day, players, levels, me, mode
+            case net, open, day, players, levels, me, mode, start
             case endsAt = "ends_at"
             case potUegoc = "pot_uegoc"
             case capUegoc = "cap_uegoc"
@@ -123,6 +175,7 @@ public enum NodeLink {
             levelCount = try c.decodeIfPresent(Int.self, forKey: .levelCount)
             paidUegoc = try c.decodeIfPresent(UInt64.self, forKey: .paidUegoc)
             ceilingUegoc = try c.decodeIfPresent(UInt64.self, forKey: .ceilingUegoc)
+            start = try c.decodeIfPresent(StartOffer.self, forKey: .start)
             if let given = try c.decodeIfPresent([Level].self, forKey: .levels) {
                 levels = given
             } else if levelRules == NodeLink.levelRules {
@@ -263,6 +316,11 @@ public enum NodeLink {
     public static func solve(net: EgoChain, address: String, day: Int, level: Int, moves: [Int], session: URLSession = .shared) async throws -> Solve {
         let body: [String: Any] = ["net": net.rawValue, "address": address, "day": day, "level": level, "moves": moves]
         return try decode(try await request("POST", "/game/solve", body: body, session: session))
+    }
+
+    public static func start(net: EgoChain, address: String, token: Data, session: URLSession = .shared) async throws -> StartAnswer {
+        let body: [String: Any] = ["net": net.rawValue, "address": address, "os": "ios", "token": token.base64EncodedString()]
+        return try decode(try await request("POST", "/game/start", body: body, session: session))
     }
 
     /// A Block Hop run the server will pay for: its seed comes from the server.

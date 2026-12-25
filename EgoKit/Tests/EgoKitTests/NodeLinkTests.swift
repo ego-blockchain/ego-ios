@@ -89,6 +89,25 @@ final class NodeLinkTests: XCTestCase {
         XCTAssertEqual(capped.coins, "cap_reached")
     }
 
+    func testANewWalletCanStartWithoutCoins() throws {
+        func day(_ me: String, on: Bool = true) throws -> NodeLink.Day {
+            let json = #"{"net":"testnet","mode":"instant","open":true,"day":20000,"ends_at":1728086400,"pot_uegoc":1000000000,"cap_uegoc":50000000,"min_balance_uegoc":100000000,"players":1,"total_points":0,"levels":[],"start":{"on":\#(on),"cap_uegoc":30000000,"early_left":99},"me":{"address":"egot1a","points":240,"streak":0,"bonus_pct":0,"est_uegoc":0,"levels":{},"history":[],\#(me)}}"#
+            return try JSONDecoder().decode(NodeLink.Day.self, from: Data(json.utf8))
+        }
+        let fresh = try day(#""cap_uegoc":50000000,"start":null,"started":false"#)
+        XCTAssertTrue(fresh.canStart(balance: 0))
+        XCTAssertFalse(fresh.canStart(balance: 100_000_000))
+        XCTAssertFalse(fresh.canStart(balance: nil))
+        XCTAssertFalse(try day(#""started":false"#, on: false).canStart(balance: 0))
+        let running = try day(#""cap_uegoc":30000000,"start":{"cap_uegoc":30000000,"left_uegoc":70000000},"started":true"#)
+        XCTAssertFalse(running.canStart(balance: 0))
+        XCTAssertEqual(running.dailyCap, 30_000_000)
+        XCTAssertEqual(running.me?.start?.leftUegoc, 70_000_000)
+        let used = NodeLink.StartAnswer(start: "device_used", me: try XCTUnwrap(fresh.me))
+        XCTAssertEqual(used.refusal, "This iPhone already started 3 wallets.")
+        XCTAssertNil(NodeLink.StartAnswer(start: "ok", me: used.me).refusal)
+    }
+
     func testAServerErrorIsShownAsItsMessage() {
         XCTAssertThrowsError(try NodeLink.decode(Data(#"{"error":"That day is over. Today has new levels."}"#.utf8)) as NodeLink.Top) {
             XCTAssertEqual($0.localizedDescription, "That day is over. Today has new levels.")

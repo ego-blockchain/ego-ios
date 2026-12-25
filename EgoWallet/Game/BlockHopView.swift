@@ -301,11 +301,11 @@ final class HopEngine: NSObject, ObservableObject {
                 var note: String?
                 if r.paying == false { note = "Coins start when the game opens. This run counts for the top list." }
                 switch r.coins {
-                case "cap_reached": note = "You reached today's coin limit."
+                case "cap_reached": note = "You reached today's coin limit. New coins after 00:00 UTC."
                 case "pot_empty": note = "Today's coins are all given out. New coins at 00:00 UTC."
                 case "pool_empty": note = "The game pool has no coins left."
                 case "day_limit": note = "Today's limit for all players is reached. New coins at 00:00 UTC."
-                case "low_balance": note = "Hold 100 EGOC in this wallet to get coins."
+                case "low_balance": note = "New wallet: coins need 100 EGOC in this wallet or a checked iPhone."
                 case "too_small": note = "Climb higher to earn coins: 10 m or more."
                 default: break
                 }
@@ -540,9 +540,9 @@ struct BlockHopView: View {
                         .font(.footnote).foregroundStyle(Brand.warning)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    earnRow("Up to", "\(Egoc.format(Double(day.capUegoc), digits: 0)) EGOC a day per wallet")
+                    earnRow("Up to", "\(Egoc.format(Double(day.canStart(balance: model.balance) ? day.start?.capUegoc ?? day.dailyCap : day.dailyCap), digits: 0)) EGOC a day per wallet")
                     if let me {
-                        let left = me.capLeftUegoc ?? (day.capUegoc > me.earned ? day.capUegoc - me.earned : 0)
+                        let left = me.capLeftUegoc ?? (day.dailyCap > me.earned ? day.dailyCap - me.earned : 0)
                         earnRow("Today", "\(Egoc.format(Double(me.earned), digits: 2)) earned · \(Egoc.format(Double(left), digits: 2)) left")
                     }
                     if day.noPot {
@@ -550,8 +550,12 @@ struct BlockHopView: View {
                     } else if let potLeft = day.leftUegoc {
                         earnRow("Pot", "\(Egoc.format(Double(potLeft), digits: 0)) of \(Egoc.format(Double(day.potUegoc), digits: 0)) EGOC left today, shared with Node Link")
                     }
-                    if let balance = model.balance, balance < day.minBalanceUegoc {
-                        Text("Your wallet needs at least \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC to receive coins. It has \(Egoc.format(Double(balance), digits: 2)).")
+                    if let start = day.me?.start {
+                        Text("No coins needed: this wallet can still win \(Egoc.format(Double(start.leftUegoc), digits: 0)) EGOC. With \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC in it the limit is \(Egoc.format(Double(day.capUegoc), digits: 0)) a day.")
+                            .font(.caption).foregroundStyle(NL.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if let note = model.gameWalletNote(day) {
+                        Text(note)
                             .font(.footnote).foregroundStyle(Brand.warning)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
@@ -630,7 +634,7 @@ struct BlockHopView: View {
             }
             coinsLine
             if earning, let me = engine.me, let day, day.open {
-                Text("Today: \(Egoc.format(Double(me.earned), digits: 2)) of \(Egoc.format(Double(day.capUegoc), digits: 0)) EGOC")
+                Text("Today: \(Egoc.format(Double(me.earned), digits: 2)) of \(Egoc.format(Double(me.capUegoc ?? day.dailyCap), digits: 0)) EGOC")
                     .font(.caption)
                     .foregroundStyle(NL.dim)
             }
