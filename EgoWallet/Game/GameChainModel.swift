@@ -51,8 +51,12 @@ extension AppModel {
     }
 
     func gameWalletNote(_ day: NodeLink.Day) -> String? {
-        guard day.isNewWallet(balance: balance) else { return nil }
         let need = "\(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC"
+        if let until = day.me?.holdUntil {
+            let time = Date(timeIntervalSince1970: TimeInterval(until)).formatted(.dateTime.weekday(.abbreviated).hour().minute())
+            return "Your wallet has to hold \(need) for 24 hours. Keep winning: your coins are sent \(time)."
+        }
+        guard day.isNewWallet(balance: balance) else { return nil }
         if let why = GameStart.refused[day.net + address] { return "\(why) Coins need \(need) in this wallet." }
         if let offer = day.start, offer.on {
             return "New wallet: win up to \(Egoc.format(Double(offer.capUegoc), digits: 0)) EGOC a day, no coins needed."

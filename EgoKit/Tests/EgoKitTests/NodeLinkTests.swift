@@ -99,6 +99,8 @@ final class NodeLinkTests: XCTestCase {
         XCTAssertFalse(fresh.canStart(balance: 100_000_000))
         XCTAssertFalse(fresh.canStart(balance: nil))
         XCTAssertFalse(try day(#""started":false"#, on: false).canStart(balance: 0))
+        XCTAssertNil(fresh.me?.holdUntil)
+        XCTAssertEqual(try day(#""hold_until":1728050000"#).me?.holdUntil, 1_728_050_000)
         let running = try day(#""cap_uegoc":30000000,"start":{"cap_uegoc":30000000,"left_uegoc":70000000},"started":true"#)
         XCTAssertFalse(running.canStart(balance: 0))
         XCTAssertEqual(running.dailyCap, 30_000_000)

@@ -92,11 +92,13 @@ public enum NodeLink {
         public var capUegoc: UInt64? = nil
         public var start: Start? = nil
         public var started: Bool? = nil
+        public var holdUntil: Int64? = nil
 
         public var earned: UInt64 { earnedUegoc ?? estUegoc }
 
         enum CodingKeys: String, CodingKey {
             case address, rank, points, streak, levels, history, start, started
+            case holdUntil = "hold_until"
             case capUegoc = "cap_uegoc"
             case bonusPct = "bonus_pct"
             case estUegoc = "est_uegoc"

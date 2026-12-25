@@ -335,6 +335,7 @@ final class HopEngine: NSObject, ObservableObject {
                 case "pot_empty": note = "Today's coins are all given out. New coins at 00:00 UTC."
                 case "pool_empty": note = "The game pool has no coins left."
                 case "day_limit": note = "Today's limit for all players is reached. New coins at 00:00 UTC."
+                case "holding": note = "Your coins are sent once this wallet has held 100 EGOC for 24 hours."
                 case "low_balance": note = "New wallet: coins need 100 EGOC in this wallet or a checked iPhone."
                 case "too_small": note = "Climb higher to earn coins: 10 m or more."
                 default: break

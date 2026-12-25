@@ -1054,6 +1054,8 @@ struct NodeLinkView: View {
             Text("Sending \(Egoc.format(Double(h.uegoc), digits: 2))…").font(.footnote).foregroundStyle(NL.mint)
         case "low_balance":
             Text("Under \(Egoc.format(Double(day.minBalanceUegoc), digits: 0)) EGOC").font(.caption).foregroundStyle(Brand.warning)
+        case "holding":
+            Text("Waits for the 24 hours").font(.caption).foregroundStyle(Brand.warning)
         case "unfunded":
             Text("Game wallet empty").font(.caption).foregroundStyle(Brand.warning)
         default:
@@ -1279,6 +1281,7 @@ struct NodeLinkView: View {
             case "pot_empty": note = "Today's coins are all given out. New coins at 00:00 UTC."
             case "pool_empty": note = "The game pool has no coins left."
             case "day_limit": note = "Today's limit for all players is reached. New coins at 00:00 UTC."
+            case "holding": note = "Your coins are sent once this wallet has held 100 EGOC for 24 hours."
             case "low_balance": note = model.gameWalletNote(day) ?? "Hold 100 EGOC in this wallet to get coins. Points still count."
             default:
                 note = nil
