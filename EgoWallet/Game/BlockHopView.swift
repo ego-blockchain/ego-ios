@@ -321,12 +321,17 @@ final class HopEngine: NSObject, ObservableObject {
         self.run = nil
         let runs = inputs
         let (net, address, finisher) = (net, address, finisher)
+        // The answer can come after the next run has started: then it pays, but isn't shown on that run.
+        let mine = attempt
         coins = .sending
         if GameChain.height(ofRun: run.run) != nil { fetchSpare() }
         Task {
             do {
                 let r = try await finisher(net, address, run.run, runs)
-                me = r.me
+                if r.payout != nil { onPaid() }
+                // Today's total still counts it, unless a newer answer already has.
+                if attempt == mine || r.me.earned >= (me?.earned ?? 0) { me = r.me }
+                guard attempt == mine else { return }
                 ranks = r.rank
                 var note: String?
                 if r.paying == false { note = "Coins start when the game opens. This run counts for the top list." }
@@ -341,11 +346,9 @@ final class HopEngine: NSObject, ObservableObject {
                 default: break
                 }
                 coins = .counted(metres: r.metres, uegoc: r.payout?.uegoc, note: note)
-                if r.payout != nil {
-                    Haptics.success()
-                    onPaid()
-                }
+                if r.payout != nil { Haptics.success() }
             } catch {
+                guard attempt == mine else { return }
                 coins = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
         }
