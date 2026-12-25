@@ -162,6 +162,8 @@ final class HopEngine: NSObject, ObservableObject {
         ranks = nil
         paying = false
         run = nil
+        // Another wallet or network: today's total is not this one's.
+        if net != EgoNetwork.current || self.address != address { me = nil }
         net = EgoNetwork.current
         self.address = address
         var seed = UInt64.random(in: 1...UInt64.max)
