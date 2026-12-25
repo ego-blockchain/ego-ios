@@ -392,6 +392,7 @@ struct NodeLinkView: View {
     @State private var progress = Progress(turns: [], moves: [])
     @State private var result: GameResult?
     @State private var sending = false
+    @State private var attempt = 0
     @State private var wave = 0
     @State private var local: [Int: Int] = [:]
     @State private var intro = !UserDefaults.standard.bool(forKey: "nodelink.intro.v2")
@@ -432,6 +433,11 @@ struct NodeLinkView: View {
     private var leaves: [Int] {
         guard let level else { return [] }
         return level.tiles.indices.filter { NodeLink.degree(level.tiles[$0]) == 1 && $0 != level.hub }
+    }
+
+    private var onlineNow: Int {
+        let dist = self.dist
+        return leaves.filter { dist.indices.contains($0) && dist[$0] >= 0 }.count
     }
 
     private var paying: Bool { earning && (day?.open ?? false) }
@@ -728,6 +734,9 @@ struct NodeLinkView: View {
     }
 
     private func boardSection(_ day: NodeLink.Day, _ level: NodeLink.Level) -> some View {
+        let dist = self.dist
+        let leaves = self.leaves
+        let solved = self.solved
         let lit = leaves.filter { dist.indices.contains($0) && dist[$0] >= 0 }.count
         let taps = progress.moves.count
         let best = day.me?.levels[String(level.id)]
@@ -896,14 +905,11 @@ struct NodeLinkView: View {
             }
             HStack(spacing: 8) {
                 if r.stars < 3 {
-                    Button("Try for 3 stars") {
-                        result = nil
-                        restart()
-                    }
+                    Button("Try for 3 stars") { restart() }
                     .buttonStyle(SecondaryButtonStyle())
                 }
                 if last {
-                    Button("Done") { withAnimation { result = nil } }
+                    Button("Done") { withAnimation { leaveResult() } }
                         .buttonStyle(PrimaryButtonStyle())
                 } else {
                     Button("Next level") { select(idx + 1) }
@@ -1209,7 +1215,13 @@ struct NodeLinkView: View {
         } else {
             progress = Progress(turns: Array(repeating: 0, count: level.tiles.count), moves: [])
         }
-        online = leaves.filter { dist.indices.contains($0) && dist[$0] >= 0 }.count
+        online = onlineNow
+    }
+
+    private func leaveResult() {
+        attempt += 1
+        sending = false
+        result = nil
     }
 
     private func saveProgress() {
@@ -1219,7 +1231,7 @@ struct NodeLinkView: View {
 
     private func select(_ i: Int) {
         guard let day, day.levels.indices.contains(i), unlocked(i) else { return }
-        withAnimation { result = nil }
+        withAnimation { leaveResult() }
         idx = i
         loadProgress()
     }
@@ -1230,7 +1242,7 @@ struct NodeLinkView: View {
         progress.moves.append(i)
         saveProgress()
         Haptics.tap()
-        let nowOnline = leaves.filter { dist.indices.contains($0) && dist[$0] >= 0 }.count
+        let nowOnline = onlineNow
         if nowOnline > online {
             UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.8)
         }
@@ -1239,9 +1251,10 @@ struct NodeLinkView: View {
             Haptics.success()
             wave += 1
             let moves = progress.moves
+            let mine = attempt
             Task {
                 try? await Task.sleep(for: .milliseconds(750))
-                await finish(level, moves)
+                await finish(level, moves, mine)
             }
         }
     }
@@ -1256,13 +1269,13 @@ struct NodeLinkView: View {
 
     private func restart() {
         guard let level else { return }
-        withAnimation { result = nil }
+        withAnimation { leaveResult() }
         progress = Progress(turns: Array(repeating: 0, count: level.tiles.count), moves: [])
         saveProgress()
-        online = leaves.filter { dist.indices.contains($0) && dist[$0] >= 0 }.count
+        online = onlineNow
     }
 
-    private func finish(_ level: NodeLink.Level, _ moves: [Int]) async {
+    private func finish(_ level: NodeLink.Level, _ moves: [Int], _ mine: Int) async {
         guard let day else { return }
         let stars = NodeLink.stars(taps: moves.count, par: level.par)
         local[level.id] = max(local[level.id] ?? 0, stars)
@@ -1270,14 +1283,17 @@ struct NodeLinkView: View {
             UserDefaults.standard.set(data, forKey: localKey())
         }
         if !paying {
+            guard attempt == mine else { return }
             withAnimation(.easeOut(duration: 0.5)) {
                 result = GameResult(level: level.id, stars: stars, points: NodeLink.points(level, stars: stars, bonusPct: 0), improved: true, practice: true)
             }
             return
         }
-        sending = true
-        withAnimation(.easeOut(duration: 0.5)) {
-            result = GameResult(level: level.id, stars: stars, points: 0, improved: false, practice: false)
+        if attempt == mine {
+            sending = true
+            withAnimation(.easeOut(duration: 0.5)) {
+                result = GameResult(level: level.id, stars: stars, points: 0, improved: false, practice: false)
+            }
         }
         do {
             let r = try await model.gameSolve(net: net, day: day.day, level: level.id, moves: moves)
@@ -1294,11 +1310,13 @@ struct NodeLinkView: View {
             default:
                 note = nil
             }
-            withAnimation(.easeOut(duration: 0.3)) {
-                sending = false
-                result = GameResult(level: level.id, stars: r.stars, points: r.points, improved: r.improved, practice: false, me: r.me, coins: coins, coinNote: note, saved: r.payout?.status == "saved")
+            if attempt == mine {
+                withAnimation(.easeOut(duration: 0.3)) {
+                    sending = false
+                    result = GameResult(level: level.id, stars: r.stars, points: r.points, improved: r.improved, practice: false, me: r.me, coins: coins, coinNote: note, saved: r.payout?.status == "saved")
+                }
+                if coins != nil { Haptics.success() }
             }
-            if coins != nil { Haptics.success() }
             await refreshDay()
             await loadTop()
             if coins != nil || r.coins == "low_balance" {
@@ -1313,9 +1331,11 @@ struct NodeLinkView: View {
             }
         } catch NodeLink.Failure.offline {
             model.nodeLinkPending.add(.init(net: net.rawValue, day: day.day, level: level.id, moves: moves))
+            guard attempt == mine else { return }
             sending = false
             result?.error = "No connection. Your solve is saved and is sent when the connection is back."
         } catch {
+            guard attempt == mine else { return }
             sending = false
             result?.error = error.localizedDescription
         }
@@ -1338,7 +1358,7 @@ struct NodeLinkView: View {
             if newDay {
                 let done = Set((d.me?.levels.keys ?? [:].keys).compactMap(Int.init))
                 idx = d.levels.firstIndex { !done.contains($0.id) && (local[$0.id] ?? 0) == 0 } ?? max(0, d.levels.count - 1)
-                result = nil
+                leaveResult()
                 loadProgress()
             }
         } catch {
