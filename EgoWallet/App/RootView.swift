@@ -162,7 +162,6 @@ struct MainTabs: View {
             .navigationDestination(for: WalletPage.self) { page in
                 switch page {
                 case .earnings: EarningsView()
-                case .coverage: CoverageView()
                 }
             }
             .navigationDestination(for: MarketPage.self) { _ in MarketView() }
@@ -213,12 +212,6 @@ struct MainTabs: View {
                 await app.refresh()
                 await MessengerStore.shared.refresh(app)
                 await PushRelay.shared.register(app)
-            }
-        }
-        .task {
-            while !Task.isCancelled {
-                if scenePhase == .active, app.phase == .ready { await CoverageStore.shared.tick(app) }
-                try? await Task.sleep(for: .seconds(60))
             }
         }
         .task {

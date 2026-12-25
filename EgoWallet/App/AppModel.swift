@@ -865,7 +865,6 @@ final class AppModel: ObservableObject {
         AccountStore.shared.forget()
         MessengerStore.shared.forget()
         forgetAlerts()
-        CoverageStore.shared.turn(false, self)
         lastUpdated = nil
         vault.delete()
         key = nil
