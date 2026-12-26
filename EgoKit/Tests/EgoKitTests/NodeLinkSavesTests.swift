@@ -47,6 +47,17 @@ final class NodeLinkSavesTests: XCTestCase {
         XCTAssertEqual(saves("a").board(day: 100, level: 4), Data([8]))
     }
 
+    func testEachWalletHasItsOwnBlockHopBest() {
+        defaults.set(300, forKey: "blockhop.best")
+        XCTAssertEqual(saves("a").hopBest(), 300)
+        XCTAssertEqual(saves("b").hopBest(), 0)
+        XCTAssertEqual(saves("a", net: "mainnet").hopBest(), 0)
+        saves("b").setHopBest(40)
+        saves("a").setHopBest(310)
+        XCTAssertEqual(saves("a").hopBest(), 310)
+        XCTAssertEqual(saves("b").hopBest(), 40)
+    }
+
     func testANewWalletDoesNotTakeTheOldSavesOfOneThatPlayed() throws {
         try oldSaves()
         defaults.set(9, forKey: "nodelink2.reached.testnet.a")

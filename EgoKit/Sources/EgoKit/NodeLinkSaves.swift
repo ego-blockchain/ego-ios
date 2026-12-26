@@ -46,6 +46,15 @@ public struct NodeLinkSaves {
         defaults.set(level, forKey: reachedKey)
     }
 
+    public func hopBest() -> Int {
+        if defaults.object(forKey: hopKey) != nil { return defaults.integer(forKey: hopKey) }
+        let before = net == EgoChain.testnet.rawValue ? defaults.integer(forKey: "blockhop.best") : 0
+        return before > 0 && ownsOldSaves ? before : 0
+    }
+
+    public func setHopBest(_ metres: Int) { defaults.set(metres, forKey: hopKey) }
+
+    private var hopKey: String { "blockhop.best.\(net).\(address)" }
     private func boardKey(_ day: Int, _ level: Int) -> String { "nodelink3.board.\(net).\(address).\(day).\(level)" }
     private func starsKey(_ day: Int) -> String { "nodelink3.stars.\(net).\(address).\(day)" }
     private var reachedKey: String { "nodelink2.reached.\(net).\(address)" }

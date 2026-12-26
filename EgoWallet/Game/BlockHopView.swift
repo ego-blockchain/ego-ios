@@ -365,7 +365,8 @@ struct BlockHopView: View {
     @Binding var tabsShown: Bool
     @Binding var games: GameKind
     @StateObject private var engine = HopEngine()
-    @AppStorage("blockhop.best") private var bestMetres = 0
+    @State private var bestMetres = 0
+    private var saves: NodeLinkSaves { NodeLinkSaves(net: EgoNetwork.current.rawValue, address: model.address) }
     @EnvironmentObject private var model: AppModel
     #if APP_STORE
     private let earning = false
@@ -414,10 +415,15 @@ struct BlockHopView: View {
             }
             .ignoresSafeArea()
         )
+        .onChange(of: model.address) { _, _ in bestMetres = saves.hopBest() }
         .onAppear {
+            bestMetres = saves.hopBest()
             engine.onOver = { game in
                 newBest = game.metres > bestMetres
-                if newBest { bestMetres = game.metres }
+                if newBest {
+                    bestMetres = game.metres
+                    saves.setHopBest(game.metres)
+                }
             }
             engine.onPaid = {
                 Task {
