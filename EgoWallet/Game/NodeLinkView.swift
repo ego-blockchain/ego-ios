@@ -1208,31 +1208,12 @@ struct NodeLinkView: View {
         return f.string(from: Date(timeIntervalSince1970: TimeInterval(d) * 86_400))
     }
 
-    private func key(_ level: Int) -> String {
-        "nodelink2.\(net.rawValue).\(day?.day ?? 0).\(level)"
-    }
-
-    private func localKey() -> String {
-        "nodelink2.local.\(net.rawValue).\(day?.day ?? 0)"
-    }
-
-    private func reachedKey() -> String {
-        "nodelink2.reached.\(net.rawValue).\(model.address)"
-    }
+    private var saves: NodeLinkSaves { NodeLinkSaves(net: net.rawValue, address: model.address) }
 
     private func noteReached(_ me: NodeLink.Me?, today: Int, won: Int = -1) {
-        let defaults = UserDefaults.standard
-        let key = reachedKey()
-        var stored = defaults.integer(forKey: key)
-        if defaults.object(forKey: key) == nil {
-            for d in max(0, today - 30)...max(0, today) {
-                guard let data = defaults.data(forKey: "nodelink2.local.\(net.rawValue).\(d)"),
-                      let old = try? JSONDecoder().decode([Int: Int].self, from: data) else { continue }
-                stored = max(stored, (old.keys.max() ?? -1) + 1)
-            }
-        }
-        reached = NodeLink.reached(me, stored: max(stored, won + 1))
-        defaults.set(reached, forKey: key)
+        let saves = self.saves
+        reached = NodeLink.reached(me, stored: max(saves.reached(today: today), won + 1))
+        saves.setReached(reached)
     }
 
     private func withLevels(_ d: NodeLink.Day) async -> NodeLink.Day {
@@ -1243,7 +1224,7 @@ struct NodeLinkView: View {
 
     private func loadProgress() {
         guard let level else { return }
-        if let data = UserDefaults.standard.data(forKey: key(level.id)),
+        if let data = saves.board(day: day?.day ?? 0, level: level.id),
            let p = try? JSONDecoder().decode(Progress.self, from: data),
            p.turns.count == level.tiles.count {
             progress = p
@@ -1261,7 +1242,7 @@ struct NodeLinkView: View {
 
     private func saveProgress() {
         guard let level, let data = try? JSONEncoder().encode(progress) else { return }
-        UserDefaults.standard.set(data, forKey: key(level.id))
+        saves.setBoard(data, day: day?.day ?? 0, level: level.id)
     }
 
     private func select(_ i: Int) {
@@ -1327,9 +1308,7 @@ struct NodeLinkView: View {
         defer { if inFlight == win { inFlight = nil } }
         let stars = NodeLink.stars(taps: moves.count, par: level.par)
         local[level.id] = max(local[level.id] ?? 0, stars)
-        if let data = try? JSONEncoder().encode(local) {
-            UserDefaults.standard.set(data, forKey: localKey())
-        }
+        saves.setStars(local, day: day.day)
         noteReached(nil, today: day.day, won: level.id)
         self.day = self.day?.reaching(reached)
         if !paying {
@@ -1398,12 +1377,7 @@ struct NodeLinkView: View {
         let newDay = d.day != day?.day
         day = d
         problem = nil
-        if let data = UserDefaults.standard.data(forKey: localKey()),
-           let saved = try? JSONDecoder().decode([Int: Int].self, from: data) {
-            local = saved
-        } else {
-            local = [:]
-        }
+        local = saves.stars(day: d.day)
         if newDay || (!fresh && !touched) {
             idx = max(0, min(reached, d.levels.count - 1))
             leaveResult()
