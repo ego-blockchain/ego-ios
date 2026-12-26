@@ -16,7 +16,7 @@ public enum EgoChain: String, CaseIterable, Codable, Sendable {
 }
 
 public enum EgoNetwork {
-    public static let mainnetLaunch: Int64 = 1_798_761_600
+    public static let mainnetLaunch: Int64 = 1_798_783_260
     public static let choiceKey = "ego.network"
 
     private static let lock = NSLock()
