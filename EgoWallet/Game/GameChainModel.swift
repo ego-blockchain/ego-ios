@@ -57,8 +57,13 @@ extension AppModel {
         }
     }
 
+    private func testnetServer(_ net: EgoChain) throws {
+        if net == .mainnet { throw NodeLink.Failure.service("The Ego network can't be reached right now.") }
+    }
+
     func gameDay(net: EgoChain) async throws -> NodeLink.Day {
         if let v = await gameChainView() { return v.dayInfo }
+        try testnetServer(net)
         var day = try await NodeLink.day(net: net, address: address)
         GameStart.minBalance[net.rawValue] = day.minBalanceUegoc
         if let me = await gameStart(net: net, day: day) { day.me = me }
@@ -123,17 +128,19 @@ extension AppModel {
 
     func gameTop(net: EgoChain) async throws -> NodeLink.Top {
         if let v = await gameChainView() { return v.topInfo }
+        try testnetServer(net)
         return try await NodeLink.top(net: net)
     }
 
     func gameHopTop(net: EgoChain) async throws -> NodeLink.HopTop {
         if let v = await gameChainView() { return v.hopTopInfo }
+        try testnetServer(net)
         return try await NodeLink.hopTop(net: net, address: address)
     }
 
     func gameSolve(net: EgoChain, day: Int, level: Int, moves: [Int]) async throws -> NodeLink.Solve {
         guard var v = await gameChainView() else {
-            if net == .mainnet, !address.isEmpty { throw NodeLink.Failure.offline }
+            if net == .mainnet { throw NodeLink.Failure.offline }
             return try await NodeLink.solve(net: net, address: address, day: day, level: level, moves: moves)
                 .checked(balance: balance, minBalance: GameStart.minBalance[net.rawValue] ?? 0)
         }
@@ -159,13 +166,17 @@ extension AppModel {
     }
 
     func gameHopStart(net: EgoChain) async throws -> NodeLink.HopRun {
-        guard let v = await gameChainView() else { return try await NodeLink.hopStart(net: net, address: address) }
+        guard let v = await gameChainView() else {
+            try testnetServer(net)
+            return try await NodeLink.hopStart(net: net, address: address)
+        }
         guard let block = v.seed else { throw NodeLink.Failure.service("The network has no block to start a climb from yet.") }
         return GameChain.hopRun(from: block, net: net, address: address)
     }
 
     func gameHopFinish(net: EgoChain, run: String, inputs: HopInputs) async throws -> NodeLink.HopResult {
         guard let from = GameChain.height(ofRun: run), let seed = GameChain.seed(ofRun: run) else {
+            try testnetServer(net)
             return try await NodeLink.hopFinish(net: net, address: address, run: run, inputs: inputs)
                 .checked(balance: balance, minBalance: GameStart.minBalance[net.rawValue] ?? 0)
         }

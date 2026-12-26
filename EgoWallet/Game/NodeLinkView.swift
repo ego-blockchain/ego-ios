@@ -493,7 +493,7 @@ struct NodeLinkView: View {
             } else if let problem {
                 Spacer()
                 VStack(spacing: 12) {
-                    Text("The game server can't be reached right now.")
+                    Text("The game can't be reached right now.")
                         .foregroundStyle(NL.soft)
                     Text(problem).font(.caption).foregroundStyle(NL.dim)
                     Button("Try again") { Task { await load() } }

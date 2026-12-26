@@ -709,7 +709,7 @@ struct BlockHopView: View {
                 .foregroundStyle(NL.soft)
                 .multilineTextAlignment(.center)
         case .failed(let why):
-            Text("The game server didn't take the run: \(why)")
+            Text("The run wasn't counted: \(why)")
                 .font(.footnote)
                 .foregroundStyle(Brand.warning)
                 .multilineTextAlignment(.center)
