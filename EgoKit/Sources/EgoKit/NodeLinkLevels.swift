@@ -100,6 +100,18 @@ extension NodeLink {
 }
 
 extension NodeLink.Day {
+    public static func starting(net: EgoChain, now: Int64) -> NodeLink.Day? {
+        let day = now / 86_400
+        let fields: [String: Any] = [
+            "net": net.rawValue, "open": true, "day": day, "ends_at": (day + 1) * 86_400,
+            "pot_uegoc": 0, "cap_uegoc": 50_000_000, "min_balance_uegoc": 100_000_000,
+            "players": 0, "total_points": 0, "points_per_egoc": 100,
+            "level_rules": NodeLink.levelRules, "level_count": NodeLink.levelsAhead,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return nil }
+        return try? JSONDecoder().decode(NodeLink.Day.self, from: data)
+    }
+
     public func reaching(_ level: Int, from last: NodeLink.Day? = nil) -> NodeLink.Day {
         let need = min(level + NodeLink.levelsAhead, NodeLink.maxLevels)
         guard levelRules == NodeLink.levelRules, levels.count < need else { return self }

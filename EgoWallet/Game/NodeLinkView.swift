@@ -401,6 +401,8 @@ struct NodeLinkView: View {
     @State private var now = Date()
     @State private var online = 0
     @State private var reloadingDay = false
+    @State private var fresh = false
+    @State private var touched = false
     @State private var showPot = false
 
     #if APP_STORE
@@ -551,8 +553,12 @@ struct NodeLinkView: View {
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
-                await loadTop()
-                await flushPending()
+                if fresh {
+                    await loadTop()
+                    await flushPending()
+                } else {
+                    await load()
+                }
             }
         }
     }
@@ -1260,12 +1266,14 @@ struct NodeLinkView: View {
     private func select(_ i: Int) {
         guard let day, day.levels.indices.contains(i), unlocked(i) else { return }
         withAnimation { leaveResult() }
+        touched = true
         idx = i
         loadProgress()
     }
 
     private func tap(_ i: Int) {
         guard let level, result == nil, !solved, progress.turns.indices.contains(i) else { return }
+        touched = true
         progress.turns[i] += 1
         progress.moves.append(i)
         saveProgress()
@@ -1370,25 +1378,33 @@ struct NodeLinkView: View {
         }
     }
 
+    private func show(_ d: NodeLink.Day) {
+        let newDay = d.day != day?.day
+        day = d
+        problem = nil
+        if let data = UserDefaults.standard.data(forKey: localKey()),
+           let saved = try? JSONDecoder().decode([Int: Int].self, from: data) {
+            local = saved
+        } else {
+            local = [:]
+        }
+        if newDay || (!fresh && !touched) {
+            idx = max(0, min(reached, d.levels.count - 1))
+            leaveResult()
+            loadProgress()
+        }
+    }
+
     private func load() async {
+        if day == nil, let start = NodeLink.Day.starting(net: net, now: Int64(Date().timeIntervalSince1970)) {
+            let d = await withLevels(start)
+            if day == nil { show(d) }
+        }
         await flushPending()
         await model.sendGameWins()
         do {
-            let d = await withLevels(try await model.gameDay(net: net))
-            let newDay = d.day != day?.day
-            day = d
-            problem = nil
-            if let data = UserDefaults.standard.data(forKey: localKey()),
-               let saved = try? JSONDecoder().decode([Int: Int].self, from: data) {
-                local = saved
-            } else {
-                local = [:]
-            }
-            if newDay {
-                idx = max(0, min(reached, d.levels.count - 1))
-                leaveResult()
-                loadProgress()
-            }
+            show(await withLevels(try await model.gameDay(net: net)))
+            fresh = true
         } catch {
             problem = error.localizedDescription
         }

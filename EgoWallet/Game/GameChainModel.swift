@@ -12,19 +12,35 @@ enum GameStart {
     static var minBalance: [String: UInt64] = [:]
     static var sendingWins = false
     static var passes: [String: String] = [:]
+    static var noChainUntil = Date.distantPast
 }
 
 extension AppModel {
     func gameChainView() async -> GameChain.View? {
         let address = self.address
         let net = EgoNetwork.current.rawValue
-        guard !address.isEmpty, let v = try? await perform({ try await $0.gameView(of: address) }), v.on else { return nil }
+        guard !address.isEmpty else { return nil }
+        let found = net == EgoChain.testnet.rawValue ? await testnetGameView(of: address) : try? await perform({ try await $0.gameView(of: address) })
+        guard let v = found, v.on else { return nil }
         let now = Int64(Date().timeIntervalSince1970)
         gameWins.change { all in
             let mine = all.filter { $0.net == net && $0.address == address }
             return all.filter { !($0.net == net && $0.address == address) } + GameWins.prune(mine, view: v, now: now)
         }
         return GameWins.layOver(v, wins: gameWins.of(net: net, address: address), balance: balance)
+    }
+
+    private func testnetGameView(of address: String) async -> GameChain.View? {
+        guard gatewayHost != nil, GameStart.noChainUntil < Date(), let client = try? await gateway() else { return nil }
+        do {
+            return try await GatewayClient(gateway: client.gateway, timeout: 4).gameView(of: address)
+        } catch GatewayError.rpc(let code, _) where code == AppModel.notHere {
+            GameStart.noChainUntil = Date().addingTimeInterval(600)
+            return nil
+        } catch {
+            GameStart.noChainUntil = Date().addingTimeInterval(60)
+            return nil
+        }
     }
 
     /// Sends the saved Node Link wins together: when enough are saved, a minute after the last one,

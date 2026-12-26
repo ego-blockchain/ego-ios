@@ -174,6 +174,19 @@ final class NodeLinkTests: XCTestCase {
         XCTAssertEqual(NodeLink.reached(nil, stored: 9_000), NodeLink.maxLevels - 1)
     }
 
+    func testTheBoardIsReadyBeforeAnyServerAnswers() throws {
+        for net in EgoChain.allCases {
+            let d = try XCTUnwrap(NodeLink.Day.starting(net: net, now: 1_798_300_000))
+            XCTAssertEqual(d.day, 20_813)
+            XCTAssertEqual(d.endsAt, 1_798_329_600)
+            XCTAssertTrue(d.open)
+            XCTAssertNil(d.me)
+            let ready = d.reaching(23)
+            XCTAssertEqual(ready.levels.count, 23 + NodeLink.levelsAhead)
+            XCTAssertEqual(ready.levels[23], NodeLink.level(net: net.rawValue, day: 20_813, index: 23))
+        }
+    }
+
     /// The answer the testnet server gave an empty wallet: it names coins, then drops them.
     func testCoinsTheServerWillDropAreNotShown() throws {
         func hop(_ start: String) throws -> NodeLink.HopResult {

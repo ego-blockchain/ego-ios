@@ -201,7 +201,12 @@ final class HopEngine: NSObject, ObservableObject {
         start()
         waitingForBlock = false
         if let run { lastRun = (run.run, net, address) }
-        if earning && !address.isEmpty && !(run.map { GameChain.height(ofRun: $0.run) != nil } ?? false) { fetchSpare() }
+        if earning && !address.isEmpty && !(run.map { GameChain.height(ofRun: $0.run) != nil } ?? false) { fetchSpare(net: net, address: address) }
+    }
+
+    func prepare(address: String) {
+        guard phase == .ready, spare == nil, !address.isEmpty else { return }
+        fetchSpare(net: EgoNetwork.current, address: address)
     }
 
     private func lastRun(net: EgoChain, address: String) -> String? {
@@ -217,11 +222,9 @@ final class HopEngine: NSObject, ObservableObject {
         return GameChain.spareUsable(s.run.run, lastRun: lastRun(net: net, address: address), age: Date().timeIntervalSince(s.at)) ? s.run : nil
     }
 
-    private func fetchSpare() {
+    private func fetchSpare(net: EgoChain, address: String) {
         guard !fetchingSpare else { return }
         fetchingSpare = true
-        let net = net
-        let address = address
         Task {
             defer { fetchingSpare = false }
             guard let r = try? await starter(net, address) else { return }
@@ -425,6 +428,7 @@ struct BlockHopView: View {
             let m = model
             engine.starter = { net, _ in try await m.gameHopStart(net: net) }
             engine.finisher = { net, _, run, inputs in try await m.gameHopFinish(net: net, run: run, inputs: inputs) }
+            if earning { engine.prepare(address: model.address) }
         }
         .onDisappear { engine.pause() }
         .task { await loadDay() }
