@@ -188,6 +188,7 @@ public enum GameChain {
         next.holdUntil = me.holdUntil
         next.held = me.held
         next.waitingUegoc = me.waitingUegoc
+        next.reached = me.reached
         if pays && held { next.waitingUegoc = 0 }
         if pays && !held, let start = me.start { next.start = NodeLink.Start(capUegoc: start.capUegoc, leftUegoc: start.leftUegoc - due) }
         return Outcome(improved: improved, payout: pays ? due : 0, coins: coins, me: next)

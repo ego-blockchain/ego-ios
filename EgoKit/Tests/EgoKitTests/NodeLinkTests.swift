@@ -164,10 +164,12 @@ final class NodeLinkTests: XCTestCase {
 
     func testTheNextDayGoesOnFromTheLastLevel() throws {
         let json = #"{"address":"egot1a","rank":1,"points":10,"streak":1,"bonus_pct":0,"est_uegoc":0,"levels":{"1":{"points":1,"stars":1,"taps":1},"hop":{"points":9,"stars":0,"taps":0}},"history":[{"day":1,"level":null,"game":"hop","points":9,"uegoc":1,"status":"paid","hash":null},{"day":1,"level":6,"game":"nodelink","points":9,"uegoc":1,"status":"paid","hash":null}]}"#
-        let me = try JSONDecoder().decode(NodeLink.Me.self, from: Data(json.utf8))
+        var me = try JSONDecoder().decode(NodeLink.Me.self, from: Data(json.utf8))
         XCTAssertEqual(NodeLink.reached(me, stored: 0), 7)
         XCTAssertEqual(NodeLink.reached(me, stored: 12), 12)
         XCTAssertEqual(NodeLink.reached(nil, stored: 4), 4)
+        me.reached = 20
+        XCTAssertEqual(NodeLink.reached(me, stored: 12), 20)
         XCTAssertEqual(NodeLink.reached(nil, stored: 0), 0)
         XCTAssertEqual(NodeLink.reached(nil, stored: 9_000), NodeLink.maxLevels - 1)
     }

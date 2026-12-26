@@ -95,7 +95,7 @@ extension NodeLink {
         let today = me.map { $0.levels.keys.compactMap { Int($0) } } ?? []
         let paid = me.map { $0.history.filter { !$0.isHop }.compactMap(\.level) } ?? []
         let next = ((today + paid).max() ?? -1) + 1
-        return max(0, min(max(stored, next), maxLevels - 1))
+        return max(0, min(max(stored, next, me?.reached ?? 0), maxLevels - 1))
     }
 }
 

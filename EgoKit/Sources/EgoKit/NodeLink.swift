@@ -96,11 +96,12 @@ public enum NodeLink {
         public var holdUntil: Int64? = nil
         public var held: Bool? = nil
         public var waitingUegoc: UInt64? = nil
+        public var reached: Int? = nil
 
         public var earned: UInt64 { earnedUegoc ?? estUegoc }
 
         enum CodingKeys: String, CodingKey {
-            case address, rank, points, streak, levels, history, start, started, held
+            case address, rank, points, streak, levels, history, start, started, held, reached
             case waitingUegoc = "waiting_uegoc"
             case holdUntil = "hold_until"
             case capUegoc = "cap_uegoc"
@@ -489,6 +490,7 @@ extension NodeLink.Me {
         me.holdUntil = holdUntil
         me.held = held
         me.waitingUegoc = waitingUegoc
+        me.reached = reached
         return me
     }
 
