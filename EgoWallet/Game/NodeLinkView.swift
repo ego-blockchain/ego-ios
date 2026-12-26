@@ -393,6 +393,7 @@ struct NodeLinkView: View {
     @State private var result: GameResult?
     @State private var sending = false
     @State private var attempt = 0
+    @State private var reached = 0
     @State private var wave = 0
     @State private var local: [Int: Int] = [:]
     @State private var intro = !UserDefaults.standard.bool(forKey: "nodelink.intro.v2")
@@ -447,7 +448,7 @@ struct NodeLinkView: View {
     }
 
     private func unlocked(_ i: Int) -> Bool {
-        i == 0 || stars(of: i - 1) > 0
+        i <= reached || stars(of: i - 1) > 0
     }
 
     private var trophyButton: some View {
@@ -685,17 +686,19 @@ struct NodeLinkView: View {
     }
 
     private func levelStrip(_ day: NodeLink.Day) -> some View {
-        ScrollViewReader { reader in
+        let first = max(0, min(idx, reached - 20))
+        return ScrollViewReader { reader in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
-                    ForEach(day.levels.indices, id: \.self) { i in
-                        if i > 0 {
+                    ForEach(Array(day.levels.indices.dropFirst(first)), id: \.self) { i in
+                        if i > first {
                             Capsule()
-                                .fill(stars(of: i - 1) > 0 ? AnyShapeStyle(LinearGradient(colors: [NL.mint, NL.lime], startPoint: .leading, endPoint: .trailing)) : AnyShapeStyle(NL.line))
+                                .fill(i <= reached || stars(of: i - 1) > 0 ? AnyShapeStyle(LinearGradient(colors: [NL.mint, NL.lime], startPoint: .leading, endPoint: .trailing)) : AnyShapeStyle(NL.line))
                                 .frame(width: 8, height: 2)
                         }
                         let s = stars(of: i)
                         let open = unlocked(i)
+                        let done = s > 0 || i < reached
                         Button {
                             guard open else { return }
                             Haptics.tap()
@@ -704,13 +707,13 @@ struct NodeLinkView: View {
                             VStack(spacing: 3) {
                                 ZStack {
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(s > 0 ? AnyShapeStyle(NL.button) : AnyShapeStyle(i == idx ? NL.tileOn : NL.panel))
+                                        .fill(done ? AnyShapeStyle(NL.button) : AnyShapeStyle(i == idx ? NL.tileOn : NL.panel))
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                                         .stroke(i == idx ? NL.lime : NL.line, lineWidth: i == idx ? 2 : 1)
                                     if open {
                                         Text("\(i + 1)")
                                             .font(.system(.footnote, design: .rounded).weight(.black))
-                                            .foregroundStyle(s > 0 ? Color(red: 0.04, green: 0.07, blue: 0.02) : .white)
+                                            .foregroundStyle(done ? Color(red: 0.04, green: 0.07, blue: 0.02) : .white)
                                     } else {
                                         Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(NL.dim)
                                     }
@@ -1206,6 +1209,31 @@ struct NodeLinkView: View {
         "nodelink2.local.\(net.rawValue).\(day?.day ?? 0)"
     }
 
+    private func reachedKey() -> String {
+        "nodelink2.reached.\(net.rawValue).\(model.address)"
+    }
+
+    private func noteReached(_ me: NodeLink.Me?, today: Int, won: Int = -1) {
+        let defaults = UserDefaults.standard
+        let key = reachedKey()
+        var stored = defaults.integer(forKey: key)
+        if defaults.object(forKey: key) == nil {
+            for d in max(0, today - 30)...max(0, today) {
+                guard let data = defaults.data(forKey: "nodelink2.local.\(net.rawValue).\(d)"),
+                      let old = try? JSONDecoder().decode([Int: Int].self, from: data) else { continue }
+                stored = max(stored, (old.keys.max() ?? -1) + 1)
+            }
+        }
+        reached = NodeLink.reached(me, stored: max(stored, won + 1))
+        defaults.set(reached, forKey: key)
+    }
+
+    private func withLevels(_ d: NodeLink.Day) async -> NodeLink.Day {
+        noteReached(d.me, today: d.day)
+        let (level, last) = (reached, day)
+        return await Task.detached { d.reaching(level, from: last) }.value
+    }
+
     private func loadProgress() {
         guard let level else { return }
         if let data = UserDefaults.standard.data(forKey: key(level.id)),
@@ -1282,6 +1310,7 @@ struct NodeLinkView: View {
         if let data = try? JSONEncoder().encode(local) {
             UserDefaults.standard.set(data, forKey: localKey())
         }
+        noteReached(nil, today: day.day, won: level.id)
         if !paying {
             guard attempt == mine else { return }
             withAnimation(.easeOut(duration: 0.5)) {
@@ -1345,7 +1374,7 @@ struct NodeLinkView: View {
         await flushPending()
         await model.sendGameWins()
         do {
-            let d = try await model.gameDay(net: net)
+            let d = await withLevels(try await model.gameDay(net: net))
             let newDay = d.day != day?.day
             day = d
             problem = nil
@@ -1356,8 +1385,7 @@ struct NodeLinkView: View {
                 local = [:]
             }
             if newDay {
-                let done = Set((d.me?.levels.keys ?? [:].keys).compactMap(Int.init))
-                idx = d.levels.firstIndex { !done.contains($0.id) && (local[$0.id] ?? 0) == 0 } ?? max(0, d.levels.count - 1)
+                idx = max(0, min(reached, d.levels.count - 1))
                 leaveResult()
                 loadProgress()
             }
@@ -1373,7 +1401,9 @@ struct NodeLinkView: View {
     }
 
     private func refreshDay() async {
-        guard let d = try? await model.gameDay(net: net), d.day == day?.day else { return }
+        guard let got = try? await model.gameDay(net: net), got.day == day?.day else { return }
+        let d = await withLevels(got)
+        guard d.day == day?.day else { return }
         day = d
     }
 

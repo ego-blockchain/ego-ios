@@ -85,6 +85,29 @@ extension NodeLink {
     }
 
     public static func levels(net: String, day: Int, count: Int) -> [Level] {
-        (0..<max(0, min(count, 5000))).map { level(net: net, day: day, index: $0) }
+        (0..<max(0, min(count, maxLevels))).map { level(net: net, day: day, index: $0) }
+    }
+
+    public static let maxLevels = 5000
+    static let levelsAhead = 5
+
+    public static func reached(_ me: Me?, stored: Int) -> Int {
+        let today = me.map { $0.levels.keys.compactMap { Int($0) } } ?? []
+        let paid = me.map { $0.history.filter { !$0.isHop }.compactMap(\.level) } ?? []
+        let next = ((today + paid).max() ?? -1) + 1
+        return max(0, min(max(stored, next), maxLevels - 1))
+    }
+}
+
+extension NodeLink.Day {
+    public func reaching(_ level: Int, from last: NodeLink.Day? = nil) -> NodeLink.Day {
+        let need = min(level + NodeLink.levelsAhead, NodeLink.maxLevels)
+        guard levelRules == NodeLink.levelRules, levels.count < need else { return self }
+        var next = self
+        if let last, last.net == net, last.day == day, last.levelRules == levelRules, last.levels.count > levels.count { next.levels = last.levels }
+        if next.levels.count < need {
+            next.levels += (next.levels.count..<need).map { NodeLink.level(net: net, day: day, index: $0) }
+        }
+        return next
     }
 }

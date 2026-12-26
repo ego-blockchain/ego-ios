@@ -148,10 +148,28 @@ final class NodeLinkTests: XCTestCase {
         XCTAssertEqual(day.levels[11], NodeLink.level(net: "testnet", day: 20810, index: 11))
         XCTAssertFalse(day.needsBoards)
 
+        let far = day.reaching(40)
+        XCTAssertEqual(far.levels.count, 45)
+        XCTAssertEqual(Array(far.levels.prefix(12)), day.levels)
+        XCTAssertEqual(far.levels[44], NodeLink.level(net: "testnet", day: 20810, index: 44))
+        XCTAssertEqual(day.reaching(3), day)
+        XCTAssertEqual(day.reaching(41, from: far).levels.count, 46)
+        XCTAssertEqual(day.reaching(9_000).levels.count, NodeLink.maxLevels)
+
         let newer = lite.replacingOccurrences(of: "nodelink/v2", with: "nodelink/v3")
         let unknown = try JSONDecoder().decode(NodeLink.Day.self, from: Data(newer.utf8))
         XCTAssertTrue(unknown.levels.isEmpty)
         XCTAssertTrue(unknown.needsBoards)
+    }
+
+    func testTheNextDayGoesOnFromTheLastLevel() throws {
+        let json = #"{"address":"egot1a","rank":1,"points":10,"streak":1,"bonus_pct":0,"est_uegoc":0,"levels":{"1":{"points":1,"stars":1,"taps":1},"hop":{"points":9,"stars":0,"taps":0}},"history":[{"day":1,"level":null,"game":"hop","points":9,"uegoc":1,"status":"paid","hash":null},{"day":1,"level":6,"game":"nodelink","points":9,"uegoc":1,"status":"paid","hash":null}]}"#
+        let me = try JSONDecoder().decode(NodeLink.Me.self, from: Data(json.utf8))
+        XCTAssertEqual(NodeLink.reached(me, stored: 0), 7)
+        XCTAssertEqual(NodeLink.reached(me, stored: 12), 12)
+        XCTAssertEqual(NodeLink.reached(nil, stored: 4), 4)
+        XCTAssertEqual(NodeLink.reached(nil, stored: 0), 0)
+        XCTAssertEqual(NodeLink.reached(nil, stored: 9_000), NodeLink.maxLevels - 1)
     }
 
     /// The answer the testnet server gave an empty wallet: it names coins, then drops them.

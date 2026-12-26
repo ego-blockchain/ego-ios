@@ -121,7 +121,7 @@ public enum NodeLink {
         public let minBalanceUegoc: UInt64
         public let players: Int
         public let totalPoints: Int
-        public let levels: [Level]
+        public internal(set) var levels: [Level]
         public var me: Me?
         public let mode: String?
         public let leftUegoc: UInt64?
