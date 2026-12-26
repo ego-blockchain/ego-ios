@@ -121,8 +121,32 @@ final class NodeLinkTests: XCTestCase {
         let book = NodeLinkPending(url: url)
         book.add(.init(net: "testnet", day: 20000, level: 1, moves: moves))
         XCTAssertEqual(NodeLinkPending(url: url).all().first?.moves, moves)
-        book.replace([])
+        book.remove(.init(net: "testnet", day: 20000, level: 1, moves: moves))
         XCTAssertTrue(NodeLinkPending(url: url).all().isEmpty)
+    }
+
+    func testAWinIsKeptUntilTheServerAnswers() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("p.json")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let book = NodeLinkPending(url: url)
+        let first = NodeLinkPending.Item(net: "testnet", day: 20000, level: 8, moves: [1, 2], address: "egot1a")
+        let better = NodeLinkPending.Item(net: "testnet", day: 20000, level: 8, moves: [1], address: "egot1a")
+        let other = NodeLinkPending.Item(net: "testnet", day: 20000, level: 8, moves: [1, 2], address: "egot1b")
+        book.add(first)
+        book.add(other)
+        book.add(better)
+        XCTAssertEqual(NodeLinkPending(url: url).all(), [other, better])
+        book.remove(first)
+        XCTAssertEqual(book.all(), [other, better])
+        book.remove(better)
+        XCTAssertEqual(book.all(), [other])
+        XCTAssertTrue(NodeLinkPending.keeps(after: NodeLink.Failure.offline))
+        XCTAssertTrue(NodeLinkPending.keeps(after: NodeLink.Failure.service("Too fast, wait a minute")))
+        XCTAssertFalse(NodeLinkPending.keeps(after: NodeLink.Failure.service("That day is over. Today has new levels.")))
+        let old = #"[{"net":"testnet","day":20000,"level":3,"moves":[4]}]"#
+        try Data(old.utf8).write(to: url)
+        XCTAssertEqual(book.all().first?.level, 3)
+        XCTAssertNil(book.all().first?.address)
     }
 
     private func digest(_ net: String, _ day: Int, _ count: Int) -> String {

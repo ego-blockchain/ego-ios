@@ -329,7 +329,7 @@ final class HopEngine: NSObject, ObservableObject {
         // The answer can come after the next run has started: then it pays, but isn't shown on that run.
         let mine = attempt
         coins = .sending
-        if GameChain.height(ofRun: run.run) != nil { fetchSpare() }
+        if GameChain.height(ofRun: run.run) != nil { fetchSpare(net: net, address: address) }
         Task {
             do {
                 let r = try await finisher(net, address, run.run, runs)

@@ -403,6 +403,7 @@ struct NodeLinkView: View {
     @State private var reloadingDay = false
     @State private var fresh = false
     @State private var touched = false
+    @State private var inFlight: NodeLinkPending.Item?
     @State private var showPot = false
 
     #if APP_STORE
@@ -1288,6 +1289,11 @@ struct NodeLinkView: View {
             wave += 1
             let moves = progress.moves
             let mine = attempt
+            if paying, let day {
+                let win = pendingWin(day, level, moves)
+                inFlight = win
+                model.nodeLinkPending.add(win)
+            }
             Task {
                 try? await Task.sleep(for: .milliseconds(750))
                 await finish(level, moves, mine)
@@ -1311,14 +1317,21 @@ struct NodeLinkView: View {
         online = onlineNow
     }
 
+    private func pendingWin(_ day: NodeLink.Day, _ level: NodeLink.Level, _ moves: [Int]) -> NodeLinkPending.Item {
+        .init(net: net.rawValue, day: day.day, level: level.id, moves: moves, address: model.address)
+    }
+
     private func finish(_ level: NodeLink.Level, _ moves: [Int], _ mine: Int) async {
         guard let day else { return }
+        let win = pendingWin(day, level, moves)
+        defer { if inFlight == win { inFlight = nil } }
         let stars = NodeLink.stars(taps: moves.count, par: level.par)
         local[level.id] = max(local[level.id] ?? 0, stars)
         if let data = try? JSONEncoder().encode(local) {
             UserDefaults.standard.set(data, forKey: localKey())
         }
         noteReached(nil, today: day.day, won: level.id)
+        self.day = self.day?.reaching(reached)
         if !paying {
             guard attempt == mine else { return }
             withAnimation(.easeOut(duration: 0.5)) {
@@ -1332,8 +1345,10 @@ struct NodeLinkView: View {
                 result = GameResult(level: level.id, stars: stars, points: 0, improved: false, practice: false)
             }
         }
+        model.nodeLinkPending.add(win)
         do {
             let r = try await model.gameSolve(net: net, day: day.day, level: level.id, moves: moves)
+            model.nodeLinkPending.remove(win)
             self.day?.me = r.me
             let coins = r.payout?.uegoc
             var note: String?
@@ -1367,14 +1382,15 @@ struct NodeLinkView: View {
                 }
             }
         } catch NodeLink.Failure.offline {
-            model.nodeLinkPending.add(.init(net: net.rawValue, day: day.day, level: level.id, moves: moves))
             guard attempt == mine else { return }
             sending = false
             result?.error = "No connection. Your solve is saved and is sent when the connection is back."
         } catch {
+            let kept = NodeLinkPending.keeps(after: error)
+            if !kept { model.nodeLinkPending.remove(win) }
             guard attempt == mine else { return }
             sending = false
-            result?.error = error.localizedDescription
+            result?.error = kept ? "The game server is busy. Your solve is saved and is sent again soon." : error.localizedDescription
         }
     }
 
@@ -1426,16 +1442,13 @@ struct NodeLinkView: View {
     private func flushPending() async {
         guard earning else { return }
         let list = model.nodeLinkPending.all()
-        guard !list.isEmpty else { return }
-        var left: [NodeLinkPending.Item] = []
-        for p in list {
-            guard let chain = EgoChain(rawValue: p.net) else { continue }
+        for p in list where p != inFlight && p.net == net.rawValue && (p.address ?? model.address) == model.address {
             do {
-                _ = try await model.gameSolve(net: chain, day: p.day, level: p.level, moves: p.moves)
-            } catch NodeLink.Failure.offline {
-                left.append(p)
-            } catch {}
+                _ = try await model.gameSolve(net: net, day: p.day, level: p.level, moves: p.moves)
+            } catch {
+                if NodeLinkPending.keeps(after: error) { return }
+            }
+            model.nodeLinkPending.remove(p)
         }
-        model.nodeLinkPending.replace(left)
     }
 }

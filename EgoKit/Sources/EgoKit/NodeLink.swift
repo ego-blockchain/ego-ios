@@ -435,13 +435,24 @@ public final class NodeLinkPending {
         public let day: Int
         public let level: Int
         public let moves: [Int]
+        public let address: String?
 
-        public init(net: String, day: Int, level: Int, moves: [Int]) {
+        public init(net: String, day: Int, level: Int, moves: [Int], address: String? = nil) {
             self.net = net
             self.day = day
             self.level = level
             self.moves = moves
+            self.address = address
         }
+
+        func sameWin(_ other: Item) -> Bool {
+            net == other.net && day == other.day && level == other.level && address == other.address
+        }
+    }
+
+    public static func keeps(after error: Error) -> Bool {
+        guard case NodeLink.Failure.service(let why) = error else { return true }
+        return why.hasPrefix("Too fast") || why.hasPrefix("The game server sent")
     }
 
     private let url: URL
@@ -458,12 +469,12 @@ public final class NodeLinkPending {
 
     public func add(_ item: Item) {
         lock.lock(); defer { lock.unlock() }
-        write(Array((read() + [item]).suffix(30)))
+        write(Array((read().filter { !$0.sameWin(item) } + [item]).suffix(200)))
     }
 
-    public func replace(_ items: [Item]) {
+    public func remove(_ item: Item) {
         lock.lock(); defer { lock.unlock() }
-        write(items)
+        write(read().filter { $0 != item })
     }
 
     private func read() -> [Item] {
